@@ -1,0 +1,64 @@
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { extname, join, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const TYPES = { '.webm': 'video/webm', '.mp4': 'video/mp4', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.zip': 'application/zip' };
+const REFERENCE = /\b(src|href|data-src)="(media\/[^"]+)"/g;
+
+// Runs before the page's own script, so the dashboard only ever sees blob: URLs. A file:// page cannot
+// open a blob: link as a page, so links to an embedded file download it under its own name.
+const RESTORE = `<script>(function(){
+  var files=JSON.parse(document.getElementById('scenario-test-media').textContent), urls={};
+  function url(ref){
+    if(!urls[ref]){var b=atob(files[ref].data),a=new Uint8Array(b.length);for(var i=0;i<b.length;i++)a[i]=b.charCodeAt(i);urls[ref]=URL.createObjectURL(new Blob([a],{type:files[ref].type}))}
+    return urls[ref];
+  }
+  ['src','href','data-src'].forEach(function(attr){
+    document.querySelectorAll('[data-embedded-'+attr+']').forEach(function(el){
+      var ref=el.getAttribute('data-embedded-'+attr);
+      el.setAttribute(attr,url(ref));
+      if(attr==='href')el.setAttribute('download',ref.split('/').pop());
+    });
+  });
+})()</script>`;
+
+export function singleFile(dashboardDir) {
+  const dir = resolve(dashboardDir);
+  const mediaDir = join(dir, 'media') + sep;
+  const html = readFileSync(join(dir, 'index.html'), 'utf8');
+  const files = {};
+  const missing = [];
+  let lastReference = -1;
+  const page = html.replace(REFERENCE, (match, attr, ref, offset) => {
+    const file = resolve(dir, ref);
+    if (!file.startsWith(mediaDir)) throw new Error(`${ref} points outside the dashboard media folder`);
+    if (!existsSync(file)) missing.push(ref);
+    else files[ref] ??= { type: TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream', data: readFileSync(file).toString('base64') };
+    lastReference = offset;
+    return `data-embedded-${attr}="${ref}"`;
+  });
+  if (missing.length) throw new Error(`missing media, no report written: ${missing.join(', ')}`);
+  const payload = `<script type="application/json" id="scenario-test-media">${JSON.stringify(files)}</script>\n${RESTORE}\n`;
+  const at = [page.indexOf('<script', lastReference), page.lastIndexOf('</body>')].find((i) => i > lastReference) ?? page.length;
+  return page.slice(0, at) + payload + page.slice(at);
+}
+
+export function main(argv = process.argv.slice(2)) {
+  const [dir, flag, target] = argv;
+  if (!dir || (flag !== undefined && (flag !== '--out' || !target))) {
+    console.error('Usage: node scripts/single-file.mjs <dashboard dir> [--out <file.html>]');
+    return 2;
+  }
+  try {
+    const html = singleFile(dir);
+    const out = resolve(target ?? join(dir, 'report.html'));
+    writeFileSync(out, html);
+    console.log(`${out} (${Math.round(statSync(out).size / 1024)} KB)`);
+    return 0;
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    return 1;
+  }
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) process.exitCode = main();

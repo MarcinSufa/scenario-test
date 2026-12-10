@@ -1,0 +1,363 @@
+{
+  "config": {
+    "rootDir": "C:/tmp/app/e2e",
+    "projects": [
+      {
+        "name": "setup",
+        "testDir": "C:/tmp/app/e2e",
+        "testMatch": [
+          "/auth\\.setup\\.ts/"
+        ],
+        "testIgnore": []
+      },
+      {
+        "name": "teardown",
+        "testDir": "C:/tmp/app/e2e",
+        "testMatch": [
+          "/auth\\.teardown\\.ts/"
+        ],
+        "testIgnore": []
+      },
+      {
+        "name": "seed",
+        "testDir": "C:/tmp/app/e2e",
+        "testMatch": [
+          "/seed\\.setup\\.ts/"
+        ],
+        "testIgnore": []
+      },
+      {
+        "name": "chromium",
+        "testDir": "C:/tmp/app/e2e",
+        "testMatch": [
+          "**/*.@(spec|test).?(c|m)[jt]s?(x)"
+        ],
+        "testIgnore": []
+      }
+    ]
+  },
+  "suites": [
+    {
+      "file": "auth.setup.ts",
+      "title": "auth.setup.ts",
+      "specs": [
+        {
+          "file": "auth.setup.ts",
+          "title": "authenticate as admin",
+          "tests": [
+            {
+              "projectName": "setup",
+              "status": "expected",
+              "annotations": [],
+              "results": [
+                {
+                  "status": "passed",
+                  "steps": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "file": "auth.setup.ts",
+          "title": "authenticate as orderReadOnly",
+          "tests": [
+            {
+              "projectName": "setup",
+              "status": "skipped",
+              "annotations": [
+                {
+                  "type": "skip",
+                  "description": "Only the p0 Classic run uses orderReadOnly"
+                }
+              ],
+              "results": [
+                {
+                  "status": "skipped",
+                  "steps": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "file": "auth.setup.ts",
+          "title": "authenticate as orderCreateOnly",
+          "tests": [
+            {
+              "projectName": "setup",
+              "status": "skipped",
+              "annotations": [
+                {
+                  "type": "skip",
+                  "description": "Only the p0 Classic run uses orderCreateOnly"
+                }
+              ],
+              "results": [
+                {
+                  "status": "skipped",
+                  "steps": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "file": "auth.setup.ts",
+          "title": "authenticate as noOrderAccess",
+          "tests": [
+            {
+              "projectName": "setup",
+              "status": "skipped",
+              "annotations": [
+                {
+                  "type": "skip",
+                  "description": "Only the p0 Classic run uses noOrderAccess"
+                }
+              ],
+              "results": [
+                {
+                  "status": "skipped",
+                  "steps": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "file": "auth.setup.ts",
+          "title": "authenticate as orderLimited",
+          "tests": [
+            {
+              "projectName": "setup",
+              "status": "skipped",
+              "annotations": [
+                {
+                  "type": "skip",
+                  "description": "Only the p0 Classic run uses orderLimited"
+                }
+              ],
+              "results": [
+                {
+                  "status": "skipped",
+                  "steps": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "file": "auth.setup.ts",
+          "title": "authenticate as ownScheduleDefaults",
+          "tests": [
+            {
+              "projectName": "setup",
+              "status": "skipped",
+              "annotations": [
+                {
+                  "type": "skip",
+                  "description": "Only the p0 Classic run uses ownScheduleDefaults"
+                }
+              ],
+              "results": [
+                {
+                  "status": "skipped",
+                  "steps": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "file": "auth.setup.ts",
+          "title": "authenticate as childDivision",
+          "tests": [
+            {
+              "projectName": "setup",
+              "status": "skipped",
+              "annotations": [
+                {
+                  "type": "skip",
+                  "description": "Only the p0 Classic run uses childDivision"
+                }
+              ],
+              "results": [
+                {
+                  "status": "skipped",
+                  "steps": []
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "file": "auth.teardown.ts",
+      "title": "auth.teardown.ts",
+      "specs": [
+        {
+          "file": "auth.teardown.ts",
+          "title": "delete the test accounts this run created",
+          "tests": [
+            {
+              "projectName": "teardown",
+              "status": "skipped",
+              "annotations": [
+                {
+                  "type": "skip",
+                  "description": "This run reuses the test admin"
+                }
+              ],
+              "results": [
+                {
+                  "status": "skipped",
+                  "steps": []
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "file": "seed.setup.ts",
+      "title": "seed.setup.ts",
+      "specs": [
+        {
+          "file": "seed.setup.ts",
+          "title": "seed run data",
+          "tests": [
+            {
+              "projectName": "seed",
+              "status": "expected",
+              "annotations": [],
+              "results": [
+                {
+                  "status": "passed",
+                  "steps": []
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "file": "order/PROJ-101-save-and-add-new-from-edit.spec.ts",
+      "title": "order\\PROJ-101-save-and-add-new-from-edit.spec.ts",
+      "specs": [],
+      "suites": [
+        {
+          "file": "order/PROJ-101-save-and-add-new-from-edit.spec.ts",
+          "title": "Order Edit - Save & Add New starts a separate order",
+          "specs": [
+            {
+              "file": "order/PROJ-101-save-and-add-new-from-edit.spec.ts",
+              "title": "saves the next order as a new order after Save & Add New on an existing order",
+              "tests": [
+                {
+                  "projectName": "chromium",
+                  "status": "unexpected",
+                  "annotations": [
+                    {
+                      "type": "requirement",
+                      "description": "R1"
+                    }
+                  ],
+                  "results": [
+                    {
+                      "status": "timedOut",
+                      "error": {
+                        "message": "[redacted failure]"
+                      },
+                      "errors": [
+                        {
+                          "message": "[redacted failure]"
+                        },
+                        {
+                          "message": "[redacted failure]"
+                        }
+                      ],
+                      "steps": []
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "file": "order/PROJ-101-save-and-add-new-from-edit.spec.ts",
+              "title": "keeps the first order unchanged when the next order is saved after Save & Add New",
+              "tests": [
+                {
+                  "projectName": "chromium",
+                  "status": "unexpected",
+                  "annotations": [
+                    {
+                      "type": "requirement",
+                      "description": "R2"
+                    }
+                  ],
+                  "results": [
+                    {
+                      "status": "timedOut",
+                      "error": {
+                        "message": "[redacted failure]"
+                      },
+                      "errors": [
+                        {
+                          "message": "[redacted failure]"
+                        },
+                        {
+                          "message": "[redacted failure]"
+                        }
+                      ],
+                      "steps": []
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "file": "order/PROJ-101-save-and-add-new-from-edit.spec.ts",
+              "title": "stops renewing the first order lock once Save & Add New clears the form",
+              "tests": [
+                {
+                  "projectName": "chromium",
+                  "status": "unexpected",
+                  "annotations": [
+                    {
+                      "type": "requirement",
+                      "description": "R3"
+                    }
+                  ],
+                  "results": [
+                    {
+                      "status": "failed",
+                      "error": {
+                        "message": "[redacted failure]"
+                      },
+                      "errors": [
+                        {
+                          "message": "[redacted failure]"
+                        }
+                      ],
+                      "steps": [
+                        {
+                          "title": "expected: no lock renewal for the first order while the new form is open",
+                          "error": {
+                            "message": "[redacted failure]"
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

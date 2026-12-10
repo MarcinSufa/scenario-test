@@ -1,0 +1,15 @@
+{
+  "name": "scenario-test",
+  "description": "The scenario-test plugin: a scenario in, a checked Playwright test out.",
+  "owner": {
+    "name": "Marcin Sufa"
+  },
+  "plugins": [
+    {
+      "name": "scenario-test",
+      "source": "./",
+      "description": "Write and verify Playwright tests from Jira tickets, Slack posts or typed scenarios.",
+      "category": "testing"
+    }
+  ]
+}

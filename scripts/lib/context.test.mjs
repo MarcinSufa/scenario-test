@@ -1,0 +1,231 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  assertSafeRelativePath,
+  environmentOf,
+  evidenceDir,
+  homeDir,
+  loadProfile,
+  readEnvFile,
+  repoSlug,
+  slugOfUrl,
+  specNameOf,
+  validateProfile,
+  withSpecLock,
+} from './context.mjs';
+
+const profile = {
+  version: 1,
+  testDir: 'e2e',
+  specPath: 'e2e/{module}/{ref}-{summary}.spec.ts',
+  probePath: 'e2e/scenario-test-probe.spec.ts',
+  runCommand: 'pnpm exec playwright test {spec} --project=chromium',
+  configFiles: ['playwright.config.ts'],
+  rules: ['e2e/CLAUDE.md'],
+  pageObjects: ['e2e/*/pages/**'],
+  helpers: ['e2e/shared/helpers/**'],
+  envFile: '.env.e2e',
+  baseUrlVar: 'E2E_BASE_URL',
+  storageState: 'e2e/.auth/user.json',
+  environments: {
+    local: { baseUrl: 'https://app.local.example.com:5003/app/', startedByPlaywright: true, testDataOnly: true, requires: ['E2E_USER_EMAIL', 'E2E_USER_PASSWORD'] },
+    dev: { baseUrl: 'https://dev.app.example.com/app/', testDataOnly: true, requires: ['E2E_USER_EMAIL', 'E2E_USER_PASSWORD'] },
+  },
+  redEnvironment: 'local',
+  greenEnvironment: 'local',
+  jira: { site: 'example.atlassian.net' },
+};
+
+const temporaryDirectory = (prefix) => mkdtempSync(join(tmpdir(), prefix));
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const writeProfile = (path, value) => {
+  mkdirSync(join(path, '.scenario-test'), { recursive: true });
+  writeFileSync(join(path, '.scenario-test', 'profile.json'), JSON.stringify(value), 'utf8');
+};
+
+test('https and ssh forms of one remote give one slug', () => {
+  const slug = 'github-com-acme-web-app';
+  for (const url of [
+    'https://github.com/acme/web-app.git',
+    'git@github.com:acme/web-app.git',
+    'https://user:secret@github.com/Acme/web-app',
+    'ssh://git@github.com/acme/web-app.git/',
+  ]) assert.equal(slugOfUrl(url), slug);
+});
+
+test('a repository with no origin is keyed by the folder holding its git directory, the same from a linked worktree', () => {
+  const root = temporaryDirectory('scenario-test-');
+  try {
+    const repo = join(root, 'my repo');
+    const linked = join(root, 'linked repo');
+    mkdirSync(repo);
+    git(repo, 'init');
+    git(repo, 'config', 'user.email', 'test@example.com');
+    git(repo, 'config', 'user.name', 'Test');
+    writeFileSync(join(repo, 'README.md'), 'test\n');
+    git(repo, 'add', 'README.md');
+    git(repo, 'commit', '-m', 'initial');
+    git(repo, 'worktree', 'add', '-b', 'linked', linked);
+    assert.equal(repoSlug(repo), 'local-my-repo');
+    assert.equal(repoSlug(linked), 'local-my-repo');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('the profile in the repository wins over the one in the home folder', () => {
+  const root = temporaryDirectory('scenario-test-');
+  try {
+    const repo = join(root, 'repo');
+    const home = join(root, 'home');
+    mkdirSync(repo);
+    git(repo, 'init');
+    git(repo, 'remote', 'add', 'origin', 'https://github.com/org/repo.git');
+    const repoProfile = { ...profile, testDir: 'repo-e2e' };
+    const homeProfile = { ...profile, testDir: 'home-e2e' };
+    writeProfile(repo, repoProfile);
+    mkdirSync(join(home, 'profiles'), { recursive: true });
+    writeFileSync(join(home, 'profiles', 'github-com-org-repo.json'), JSON.stringify(homeProfile), 'utf8');
+    const loaded = loadProfile(repo, { SCENARIO_TEST_HOME: home });
+    assert.deepEqual(loaded.profile, repoProfile);
+    assert.equal(loaded.path, join(repo, '.scenario-test', 'profile.json'));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a missing profile names both places it looked', () => {
+  const root = temporaryDirectory('scenario-test-');
+  try {
+    const repo = join(root, 'repo');
+    const home = join(root, 'home');
+    mkdirSync(repo);
+    git(repo, 'init');
+    git(repo, 'remote', 'add', 'origin', 'https://github.com/org/repo.git');
+    assert.throws(() => loadProfile(repo, { SCENARIO_TEST_HOME: home }), (error) => {
+      assert.match(error.message, /\.scenario-test[\\/]profile\.json/);
+      assert.match(error.message, new RegExp(`profiles[\\\\/]github-com-org-repo\\.json`));
+      return true;
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('the example profile is valid', () => {
+  assert.deepEqual(validateProfile(profile), []);
+});
+
+test('validateProfile names each problem', () => {
+  const invalidProfiles = [
+    [{ ...profile, version: 2 }, 'version'],
+    [{ ...profile, runCommand: 'pnpm exec playwright test' }, 'runCommand'],
+    [{ ...profile, redEnvironment: 'prod' }, 'redEnvironment'],
+    [{ ...profile, environments: { ...profile.environments, local: { ...profile.environments.local, baseUrl: 'https://user:pw@host/' } } }, 'credentials'],
+    [{ ...profile, environments: { ...profile.environments, local: { ...profile.environments.local, requires: ['E2E USER'] } } }, 'requires'],
+    [{ ...profile, environments: { ...profile.environments, local: { baseUrl: 'https://host/', requires: [] } } }, 'testDataOnly'],
+    [{ ...profile, environments: {} }, 'environments'],
+    [Object.fromEntries(Object.entries(profile).filter(([key]) => key !== 'probePath')), 'probePath'],
+  ];
+  for (const [value, term] of invalidProfiles) assert.ok(validateProfile(value).some((problem) => problem.includes(term)), `Expected a ${term} problem`);
+});
+
+test('readEnvFile reads names and values and tolerates a missing file', () => {
+  const root = temporaryDirectory('scenario-test-');
+  try {
+    const path = join(root, 'values.env');
+    writeFileSync(path, 'A=1\nexport B="two words"\n# c\nC=\'x#y\'\nD=\n', 'utf8');
+    assert.deepEqual(readEnvFile(path), { A: '1', B: 'two words', C: 'x#y', D: '' });
+    assert.deepEqual(readEnvFile(join(root, 'missing.env')), {});
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('specNameOf keeps the path below testDir and drops .spec.ts', () => {
+  assert.equal(specNameOf('e2e/order/PROJ-1234-total.spec.ts', profile), 'order__PROJ-1234-total');
+  assert.equal(specNameOf('e2e/job/PROJ-1234-total.spec.ts', profile), 'job__PROJ-1234-total');
+  assert.equal(specNameOf('e2e/order/edit.spec.ts', profile), 'order__edit');
+  assert.equal(specNameOf('e2e/order/PROJ-101-save-and-add-new-from-edit.spec.ts', profile), 'order__PROJ-101-save-and-add-new-from-edit');
+  assert.equal(specNameOf('e2e/direct.spec.ts', profile), 'direct');
+  assert.equal(specNameOf('e2e/@.spec.ts', profile), '_');
+  assert.equal(specNameOf('e2e/.spec.ts', profile), '_');
+  assert.equal(specNameOf('e2e/CON.spec.ts', profile), '_CON');
+});
+
+test('specNameOf separates escaped separators and case-only paths', () => {
+  assert.notEqual(specNameOf('e2e/cart/total.spec.ts', profile), specNameOf('e2e/cart__total.spec.ts', profile));
+  assert.notEqual(specNameOf('e2e/a_/b.spec.ts', profile), specNameOf('e2e/a/_b.spec.ts', profile));
+  assert.notEqual(specNameOf('e2e/Cart.spec.ts', profile), specNameOf('e2e/cart.spec.ts', profile));
+  assert.equal(specNameOf('e2e/Cart.spec.ts', profile), 'Cart');
+});
+
+test('a live evidence lock names its holder and a stale pid can be taken over', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'scenario-test-lock-'));
+  try {
+    const lockPath = join(dir, '.lock');
+    writeFileSync(lockPath, JSON.stringify({ pid: process.pid, startedAt: '2026-01-01T00:00:00.000Z', specPath: 'tests/cart.spec.ts' }));
+    assert.throws(() => withSpecLock(dir, 'tests/cart.spec.ts', async () => {}), /pid .*tests\/cart\.spec\.ts/);
+    writeFileSync(lockPath, JSON.stringify({ pid: 2147483647, startedAt: '2026-01-01T00:00:00.000Z', specPath: 'tests/cart.spec.ts' }));
+    await withSpecLock(dir, 'tests/cart.spec.ts', async () => assert.equal(existsSync(lockPath), true));
+    assert.equal(existsSync(lockPath), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('an empty old lock and an abandoned old takeover can be recovered', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'scenario-test-stale-lock-'));
+  try {
+    const lockPath = join(dir, '.lock');
+    writeFileSync(lockPath, '');
+    const old = new Date(Date.now() - 61_000);
+    utimesSync(lockPath, old, old);
+    await withSpecLock(dir, 'tests/cart.spec.ts', async () => assert.equal(existsSync(lockPath), true));
+    writeFileSync(lockPath, JSON.stringify({ pid: 2147483647, startedAt: '2026-01-01T00:00:00.000Z', specPath: 'tests/cart.spec.ts' }));
+    const takeover = `${lockPath}.takeover`;
+    writeFileSync(takeover, '');
+    utimesSync(takeover, old, old);
+    await withSpecLock(dir, 'tests/cart.spec.ts', async () => assert.equal(existsSync(lockPath), true));
+    assert.equal(existsSync(takeover), false);
+    writeFileSync(lockPath, 'not json');
+    utimesSync(lockPath, old, old);
+    await withSpecLock(dir, 'tests/cart.spec.ts', async () => assert.equal(existsSync(lockPath), true));
+    assert.equal(existsSync(lockPath), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('assertSafeRelativePath refuses what a shell would read as more than a path', () => {
+  for (const bad of ['../x.spec.ts', '/abs.spec.ts', 'a b.spec.ts', '-x.spec.ts', 'a;rm.spec.ts', 'e2e\\a.spec.ts', 'a$(x).spec.ts', '.', './x.spec.ts', 'e2e/./a.spec.ts', 'e2e//a.spec.ts', '-x', 'e2e/-x.spec.ts'])
+    assert.throws(() => assertSafeRelativePath(bad));
+  for (const good of ['e2e/order/PROJ-1234-total.spec.ts', '.env.e2e', '.env.fixture', 'e2e/.auth/user.json'])
+    assert.equal(assertSafeRelativePath(good), good);
+});
+
+test('evidenceDir lies under SCENARIO_TEST_HOME and is created, also when that path holds a space', () => {
+  const root = temporaryDirectory('scenario-test-home-');
+  try {
+    const home = join(root, 'test home');
+    const repo = join(root, 'repo');
+    mkdirSync(repo);
+    git(repo, 'init');
+    git(repo, 'remote', 'add', 'origin', 'https://github.com/org/repo.git');
+    const path = evidenceDir(repo, 'PROJ-1234-total', { SCENARIO_TEST_HOME: home });
+    assert.equal(path, join(home, 'evidence', 'github-com-org-repo', 'PROJ-1234-total'));
+    assert.equal(existsSync(path), true);
+    assert.equal(homeDir({ SCENARIO_TEST_HOME: home }), home);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('environmentOf returns the named environment and reports known names for an unknown one', () => {
+  assert.deepEqual(environmentOf(profile, 'local'), { name: 'local', ...profile.environments.local, startedByPlaywright: true });
+  assert.throws(() => environmentOf(profile, 'prod'), /local.*dev/);
+});

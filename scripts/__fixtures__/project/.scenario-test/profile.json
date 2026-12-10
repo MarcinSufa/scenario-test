@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "testDir": "tests",
+  "specPath": "tests/{ref}-{summary}.spec.ts",
+  "probePath": "tests/scenario-test-probe.spec.ts",
+  "runCommand": "npx playwright test {spec} --project=main",
+  "configFiles": ["playwright.config.ts"],
+  "helpers": ["tests/app.ts"],
+  "envFile": ".env.fixture",
+  "baseUrlVar": "FIXTURE_BASE_URL",
+  "environments": {
+    "local": {
+      "baseUrl": "http://127.0.0.1:9/",
+      "startedByPlaywright": true,
+      "testDataOnly": true,
+      "requires": ["FIXTURE_USER"]
+    },
+    "shared": {
+      "baseUrl": "http://127.0.0.1:9/",
+      "startedByPlaywright": true,
+      "testDataOnly": false,
+      "requires": ["FIXTURE_USER"]
+    },
+    "elsewhere": {
+      "baseUrl": "http://127.0.0.1:10/",
+      "startedByPlaywright": true,
+      "testDataOnly": true,
+      "requires": []
+    }
+  },
+  "redEnvironment": "local",
+  "greenEnvironment": "local"
+}

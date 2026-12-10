@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>scenario-test how it works</title>
+<link rel="stylesheet" href="theme.css">
+<style>
+  .frame { width: 2000px; height: 1240px; }
+  .top { position: absolute; left: 100px; right: 100px; top: 76px; display: flex; align-items: center; justify-content: space-between; }
+  h1 { position: absolute; left: 96px; top: 160px; margin: 0; font: 900 80px/1 var(--display); letter-spacing: -2.5px; }
+  .sub { position: absolute; left: 100px; top: 262px; font: 400 32px/1.3 var(--sans); color: var(--muted); }
+  .step { position: absolute; width: 380px; height: 300px; padding: 28px 28px 22px; }
+  .step::before { content: ''; position: absolute; left: 26px; right: 26px; top: -2px; height: 6px; border-radius: 3px; background: var(--c, var(--accent)); }
+  .step .k { color: var(--c, var(--accent)); }
+  .step .t { margin-top: 16px; font: 800 38px/1.05 var(--sans); letter-spacing: -1px; }
+  .step .d { margin-top: 14px; font: 400 23px/1.38 var(--sans); color: var(--muted); }
+  .step .s { position: absolute; left: 28px; right: 28px; bottom: 22px; font: 400 17px/1.3 var(--mono); color: var(--dim); white-space: nowrap; overflow: hidden; }
+  .you { border-style: dashed; }
+  .foot { position: absolute; left: 100px; right: 100px; bottom: 58px; display: flex; justify-content: space-between; font: 400 22px/1 var(--mono); letter-spacing: 3px; color: var(--dim); }
+  svg.wires { position: absolute; left: 0; top: 0; overflow: visible; }
+</style>
+</head>
+<body>
+<div class="frame" id="frame">
+  <div class="top">
+    <div class="brand">
+      <svg width="74" height="44" viewBox="0 0 74 44"><circle cx="18" cy="22" r="15" fill="var(--red)"/><path d="M33 22 H44" stroke="var(--muted)" stroke-width="4" stroke-linecap="round"/><circle cx="56" cy="22" r="15" fill="var(--green)"/><path d="M49 22 l5 5 l9 -10" stroke="var(--bg)" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      scenario-test
+    </div>
+    <div class="tag">HOW IT WORKS · ONE TICKET</div>
+  </div>
+  <h1>The model writes the test. Scripts judge it.</h1>
+  <div class="sub">Verdicts come from the Playwright report and your answers, not from the model's opinion of its own work.</div>
+  <svg class="wires" id="wires" width="2000" height="1240"></svg>
+</div>
+<script>
+document.documentElement.dataset.theme = new URLSearchParams(location.search).get('theme') || 'dark';
+const frame = document.getElementById('frame');
+const X0 = 100, W = 380, GAP = 93, ROW = [370, 780], H = 300;
+const boxes = {};
+function step(id, slot, row, k, t, d, s, color, you) {
+  const x = X0 + slot * (W + GAP), y = ROW[row];
+  const el = document.createElement('div');
+  el.className = 'card step' + (you ? ' you' : '');
+  Object.assign(el.style, { left: x + 'px', top: y + 'px' });
+  if (color) el.style.setProperty('--c', `var(${color})`);
+  el.innerHTML = `<div class="k">${k}</div><div class="t">${t}</div><div class="d">${d}</div><div class="s">${s}</div>`;
+  frame.appendChild(el);
+  boxes[id] = { x, y };
+}
+step('read', 0, 0, '01 · READ', 'Brief', 'Numbered requirements from the ticket, read back to you before any code.', 'Jira · Slack · plain text');
+step('pre', 1, 0, '02 · CHECK THE APP', 'Preflight', 'Env vars, secret files, base URL, a probe test. A down app stops the run.', 'preflight.mjs · probe.mjs');
+step('spec', 2, 0, '03 · WRITE', 'Spec', 'One test per requirement, built from your page objects and helpers.', 'check-spec.mjs');
+step('red', 3, 0, '04 · RUN BEFORE THE FIX', 'Red run', 'Each test classified. Up to two repair runs for a broken test.', 'run.mjs · classify', '--red');
+step('cause', 3, 1, '05 · EXPLAIN', 'Likely cause', 'A hypothesis per proved red: file and line, basis, one check.', 'cause.mjs', '--amber');
+step('fix', 2, 1, '06 · YOU', 'Fix the bug', 'The plugin makes no commit, branch, push or post.', 'your code, your commit', '--muted', true);
+step('verify', 1, 1, '07 · RUN AFTER THE FIX', 'Verify', 'Same tests, green environment. Changed test code needs your yes.', 'verify.mjs --fix <commit>', '--green');
+step('dash', 0, 1, '08 · SHOW', 'Dashboard', 'Video, steps, failure screen, likely cause and a fix prompt per test.', 'single-file.mjs', '--accent');
+
+let svg = '';
+const arrow = (d, c, dashed) => { svg += `<path d="${d}" fill="none" stroke="var(${c})" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" ${dashed ? 'stroke-dasharray="3 13"' : ''}/>`; };
+const head = (x, y, dir, c) => { const s = dir * 11; svg += `<path d="M${x - s} ${y - 10} L${x} ${y} L${x - s} ${y + 10}" fill="none" stroke="var(${c})" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>`; };
+const pill = (cx, cy, t, c) => { const w = t.length * 11.2 + 26; svg += `<rect x="${cx - w / 2}" y="${cy - 18}" width="${w}" height="36" rx="18" fill="var(${c})"/><text x="${cx}" y="${cy + 7}" text-anchor="middle" style="font-family:var(--mono);font-weight:700;font-size:18px;fill:var(--pill-ink)">${t}</text>`; };
+function link(a, b, c = '--muted') {
+  const A = boxes[a], B = boxes[b], y = A.y + H / 2 + 26, fwd = B.x > A.x;
+  const x1 = fwd ? A.x + W + 26 : A.x - 12, x2 = fwd ? B.x - 12 : B.x + W + 26;
+  arrow(`M${x1} ${y} L${x2} ${y}`, c); head(x2, y, fwd ? 1 : -1, c);
+}
+link('read', 'pre'); link('pre', 'spec'); link('spec', 'red');
+link('cause', 'fix'); link('fix', 'verify', '--green'); link('verify', 'dash');
+{ const A = boxes.red, x = A.x + W / 2 + 6, y1 = A.y + H + 36, y2 = boxes.cause.y - 12; arrow(`M${x} ${y1} L${x} ${y2}`, '--red'); svg += `<path d="M${x - 10} ${y2 - 11} L${x} ${y2} L${x + 10} ${y2 - 11}" fill="none" stroke="var(--red)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>`; pill(x, (y1 + y2) / 2, 'PROVED RED', '--red'); }
+{ const A = boxes.spec, B = boxes.red, yb = A.y - 42, xa = A.x + W / 2, xb = B.x + W / 2; arrow(`M${xb} ${B.y - 14} L${xb} ${yb} L${xa} ${yb} L${xa} ${A.y - 16}`, '--red', true); svg += `<path d="M${xa - 10} ${A.y - 27} L${xa} ${A.y - 16} L${xa + 10} ${A.y - 27}" fill="none" stroke="var(--red)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>`; pill((xa + xb) / 2, yb, 'TEST BUG: REPAIR', '--red'); }
+document.getElementById('wires').innerHTML = svg;
+const foot = document.createElement('div');
+foot.className = 'foot';
+foot.innerHTML = '<span>EVIDENCE IS TIED TO THE TEST CODE AND THE COMMIT</span><span>NO COMMIT · NO PUSH · NO POST</span>';
+frame.appendChild(foot);
+</script>
+</body>
+</html>

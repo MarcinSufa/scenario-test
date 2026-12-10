@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>scenario-test hero</title>
+<link rel="stylesheet" href="theme.css">
+<style>
+  .frame { width: 2000px; height: 1180px; }
+  .top { position: absolute; left: 100px; right: 100px; top: 76px; display: flex; align-items: center; justify-content: space-between; }
+  h1 { position: absolute; left: 96px; top: 168px; margin: 0; font: 900 86px/1.06 var(--display); letter-spacing: -3px; }
+  .lede { position: absolute; left: 1300px; right: 100px; top: 196px; font: 400 30px/1.45 var(--sans); color: var(--muted); }
+  .col { position: absolute; top: 560px; width: 400px; height: 500px; padding: 30px 30px 26px; }
+  .col .k { margin-bottom: 18px; }
+  .col h3 { margin: 0 0 20px; font: 800 34px/1.1 var(--sans); letter-spacing: -1px; }
+  .src { font: 400 25px/1.4 var(--sans); color: var(--muted); }
+  .ticket { margin-top: 18px; padding: 18px 20px; border-radius: 14px; border: 2px dashed var(--card-edge); font: 600 25px/1.35 var(--sans); }
+  .ticket small { display: block; margin-top: 10px; font: 400 21px/1.4 var(--sans); color: var(--muted); }
+  pre { margin: 0; font: 400 19.5px/1.6 var(--mono); color: var(--muted); white-space: pre; }
+  pre b { font-weight: 400; color: var(--ink); } pre i { font-style: normal; color: var(--accent); }
+  .rows { display: flex; flex-direction: column; gap: 14px; }
+  .r { display: flex; align-items: center; justify-content: space-between; gap: 10px; font: 600 25px/1.2 var(--sans); }
+  .note { margin-top: 22px; padding-top: 18px; border-top: 2px solid var(--line); font: 400 21px/1.45 var(--sans); color: var(--muted); }
+  .note b { color: var(--ink); font-weight: 600; }
+  .col.redcol { border-color: var(--red); } .col.greencol { border-color: var(--green); }
+  .col.redcol::before, .col.greencol::before { content: ''; position: absolute; left: 28px; right: 28px; top: -2px; height: 6px; border-radius: 3px; }
+  .col.redcol::before { background: var(--red); } .col.greencol::before { background: var(--green); }
+  svg.wires { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+</style>
+</head>
+<body>
+<div class="frame" id="frame">
+  <div class="top">
+    <div class="brand">
+      <svg width="74" height="44" viewBox="0 0 74 44"><circle cx="18" cy="22" r="15" fill="var(--red)"/><path d="M33 22 H44" stroke="var(--muted)" stroke-width="4" stroke-linecap="round"/><circle cx="56" cy="22" r="15" fill="var(--green)"/><path d="M49 22 l5 5 l9 -10" stroke="var(--bg)" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      scenario-test
+    </div>
+    <div class="tag">CLAUDE CODE PLUGIN · PLAYWRIGHT</div>
+  </div>
+  <h1>A ticket in.<br><span class="red">Red</span> before the fix,<br><span class="green">green</span> after it.</h1>
+  <div class="lede">The agent turns a Jira ticket, a Slack post or one sentence into a Playwright test, proves it fails for the reason the ticket gives, and checks it passes on the same test code once the bug is fixed.</div>
+
+  <div class="card col" style="left:100px">
+    <div class="k">01 · SOURCE</div>
+    <h3>What you hand it</h3>
+    <div class="src">A Jira key, a Slack link or pasted post, or a sentence.</div>
+    <div class="ticket">Cart total stays at 10 after a line is removed<small>Expected 5. Actual 10.<br>Also: badge shows the wrong quantity.</small></div>
+  </div>
+
+  <div class="card col" style="left:562px">
+    <div class="k">02 · SPEC</div>
+    <h3>A test per requirement</h3>
+<pre><b>test</b>(<i>'R1 total after removal'</i>,
+  async () =&gt; {
+  <b>await</b> cart.remove(<i>'Pliers'</i>);
+  <b>await test.step</b>(
+    <i>'expected: total is 5'</i>,
+    () =&gt; expect(total)
+      .toHaveText(<i>'5'</i>));
+});</pre>
+  </div>
+
+  <div class="card col redcol" style="left:1024px">
+    <div class="k red">03 · RED, BEFORE FIX</div>
+    <h3>Proved red</h3>
+    <div class="rows">
+      <div class="r">R1 total <span class="chip red">red-matches-ticket</span></div>
+      <div class="r">R2 badge <span class="chip red">red, confirmed</span></div>
+      <div class="r">R3 e-mail <span class="chip amber">gap</span></div>
+    </div>
+    <div class="note"><b>Likely cause</b> (hypothesis):<br><span class="mono">src/cart/total.ts:42</span>, medium</div>
+  </div>
+
+  <div class="card col greencol" style="left:1486px">
+    <div class="k green">04 · GREEN, AFTER FIX</div>
+    <h3>Passes unchanged</h3>
+    <div class="rows">
+      <div class="r">R1 total <span class="chip green">passed</span></div>
+      <div class="r">R2 badge <span class="chip green">passed</span></div>
+      <div class="r">R3 e-mail <span class="chip amber">gap</span></div>
+    </div>
+    <div class="note"><b>Cause check</b>: the fix commit changed <span class="mono">src/cart/total.ts</span></div>
+  </div>
+  <svg class="wires" id="wires" width="2000" height="1180"></svg>
+</div>
+<script>
+document.documentElement.dataset.theme = new URLSearchParams(location.search).get('theme') || 'dark';
+const pill = (cx, cy, t, color) => {
+  const w = t.length * 11.4 + 26;
+  return `<rect x="${cx - w / 2}" y="${cy - 18}" width="${w}" height="36" rx="18" fill="var(${color})"/><text x="${cx}" y="${cy + 7}" text-anchor="middle" style="font-family:var(--mono);font-weight:700;font-size:18px;fill:var(--pill-ink)">${t}</text>`;
+};
+let svg = '';
+[[500, 562, 'BRIEF', '--accent'], [962, 1024, 'RUN', '--red'], [1424, 1486, 'FIX', '--green']].forEach(([x1, x2, t, c]) => {
+  const y = 810;
+  svg += `<path d="M${x1 + 14} ${y} L${x2 - 10} ${y}" stroke="var(${c})" stroke-width="4" stroke-linecap="round"/><path d="M${x2 - 20} ${y - 9} L${x2 - 9} ${y} L${x2 - 20} ${y + 9}" stroke="var(${c})" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`;
+  svg += pill((x1 + x2) / 2 + 2, y - 46, t, c);
+});
+document.getElementById('wires').innerHTML = svg;
+</script>
+</body>
+</html>

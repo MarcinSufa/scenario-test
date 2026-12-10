@@ -1,0 +1,27 @@
+:root {
+  --sans: 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  --display: 'Segoe UI Black', 'Segoe UI Variable Display', 'Segoe UI', sans-serif;
+  --mono: 'Cascadia Mono', 'Cascadia Code', Consolas, monospace;
+}
+html, body { margin: 0; background: transparent; }
+[data-theme='dark'] {
+  --bg: #0f1113; --ink: #f2f1ec; --muted: #9a9ea6; --dim: #6b717a; --line: #2b3137;
+  --card: #1a1e22; --card-edge: #343b43; --shadow: #0a0b0d;
+  --red: #f87171; --red-bg: rgba(248,113,113,0.10); --green: #4ade80; --green-bg: rgba(74,222,128,0.10);
+  --amber: #fbbf24; --amber-bg: rgba(251,191,36,0.10); --accent: #a5b4fc; --pill-ink: #0f1113;
+}
+[data-theme='light'] {
+  --bg: #f5f4ef; --ink: #15171a; --muted: #5d636b; --dim: #8f949a; --line: #dedbd2;
+  --card: #ffffff; --card-edge: #d9d6cd; --shadow: #dcd9d0;
+  --red: #c62828; --red-bg: rgba(198,40,40,0.07); --green: #15803d; --green-bg: rgba(21,128,61,0.08);
+  --amber: #b45309; --amber-bg: rgba(180,83,9,0.08); --accent: #4338ca; --pill-ink: #ffffff;
+}
+.frame { position: relative; overflow: hidden; background: var(--bg); border-radius: 56px; font-family: var(--sans); color: var(--ink); }
+.tag { font: 400 28px/1 var(--mono); letter-spacing: 6px; color: var(--muted); }
+.brand { display: flex; align-items: center; gap: 20px; font: 700 50px/1 var(--sans); letter-spacing: -1.5px; }
+.card { box-sizing: border-box; background: var(--card); border: 2px solid var(--card-edge); border-radius: 22px; box-shadow: 12px 14px 0 var(--shadow); }
+.k { font: 700 20px/1 var(--mono); letter-spacing: 2px; color: var(--muted); }
+.mono { font-family: var(--mono); }
+.red { color: var(--red); } .green { color: var(--green); } .amber { color: var(--amber); }
+.chip { display: inline-block; padding: 7px 14px; border-radius: 999px; font: 700 19px/1 var(--mono); letter-spacing: 0.5px; }
+.chip.red { background: var(--red-bg); } .chip.green { background: var(--green-bg); } .chip.amber { background: var(--amber-bg); }

@@ -1,0 +1,8 @@
+node_modules/
+.exovault/
+.conduct/
+test-results/
+playwright-report/
+.env
+.claude/worktrees/
+scripts/__fixtures__/.tmp/
