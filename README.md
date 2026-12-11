@@ -154,3 +154,7 @@ The images in `docs/assets/` are rendered from HTML in `docs/assets/src/`, in li
 node docs/assets/src/render.mjs docs/assets/src/hero.html docs/assets/hero
 node docs/assets/src/render.mjs docs/assets/src/how-it-works.html docs/assets/how-it-works
 ```
+
+## License
+
+MIT, see [LICENSE](LICENSE).

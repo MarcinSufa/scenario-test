@@ -148,8 +148,8 @@ function unreachedSteps(card: Card): Unreached[] {
 function strip(input: PageInput, groups: Map<Group, Card[]>): string {
   const ctx = input.cards.map((c) => c.runContext);
   const none = !ctx.some(Boolean);
-  const ui = distinct([...ctx.map((c) => c?.uiUrl), ...(none ? [process.env.TOOLSHOP_URL, ...input.cards.map((c) => c.baseUrl)] : [])]);
-  const api = distinct([...ctx.map((c) => c?.apiUrl), none ? process.env.TOOLSHOP_API_URL : undefined]);
+  const ui = distinct([...ctx.map((c) => c?.uiUrl), ...(none ? input.cards.map((c) => c.baseUrl) : [])]);
+  const api = distinct(ctx.map((c) => c?.apiUrl));
   const showApi = api.length > 0 || input.cards.some((c) => c.checkpoints.length > 0);
   const builds = distinct(ctx.map((c) => c?.build));
   const bugs = distinct(ctx.map((c) => c?.bug));

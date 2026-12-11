@@ -96,6 +96,15 @@ test('the dashboard masks a required variable by its value and keeps its embedde
   for (const [, json] of blocks) assert.doesNotThrow(() => JSON.parse(json));
 });
 
+test('the dashboard header ignores shop variables left in the environment by another tool', async () => {
+  const spec = 'tests/dashboard-foreign-env.spec.ts';
+  writeFileSync(join(fx.dir, spec), `import { test, expect } from '@playwright/test';\n\ntest('a plain failure', async () => {\n  expect(1).toBe(2);\n});\n`);
+  const env = { ...fx.env, TOOLSHOP_URL: 'http://foreign-ui.example', TOOLSHOP_API_URL: 'http://foreign-api.example' };
+  const r = await runPlaywright({ cwd: fx.dir, profile, environment: 'local', spec, outDir, label: 'dashboard-foreign-env', env });
+  assert.equal(r.problem, null);
+  assert.doesNotMatch(readFileSync(r.dashboardFile, 'utf8'), /foreign-ui\.example|foreign-api\.example/);
+});
+
 test('a run records video for the tested project even when the repo config does not, and leaves no file behind', async () => {
   const spec = 'tests/dashboard-video.spec.ts';
   writeFileSync(join(fx.dir, spec), `import { test, expect } from '@playwright/test';\n\ntest('page shows a heading', async ({ page }) => {\n  await page.setContent('<h1>hello</h1>');\n  await expect(page.locator('h1')).toHaveText('goodbye', { timeout: 500 });\n});\n`);
