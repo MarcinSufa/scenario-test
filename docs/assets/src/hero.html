@@ -25,6 +25,8 @@
   .col.redcol::before, .col.greencol::before { content: ''; position: absolute; left: 28px; right: 28px; top: -2px; height: 6px; border-radius: 3px; }
   .col.redcol::before { background: var(--red); } .col.greencol::before { background: var(--green); }
   svg.wires { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+  .cmd { position: absolute; left: 1300px; top: 440px; padding: 16px 26px; border-radius: 14px; background: var(--card, transparent); border: 2px solid var(--accent); font: 600 29px/1.3 var(--mono); color: var(--ink); white-space: nowrap; }
+  .cmd i { font-style: normal; color: var(--accent); }
 </style>
 </head>
 <body>
@@ -34,28 +36,29 @@
       <svg width="74" height="44" viewBox="0 0 74 44"><circle cx="18" cy="22" r="15" fill="var(--red)"/><path d="M33 22 H44" stroke="var(--muted)" stroke-width="4" stroke-linecap="round"/><circle cx="56" cy="22" r="15" fill="var(--green)"/><path d="M49 22 l5 5 l9 -10" stroke="var(--bg)" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
       scenario-test
     </div>
-    <div class="tag">CLAUDE CODE PLUGIN · PLAYWRIGHT</div>
+    <div class="tag">CLAUDE CODE PLUGIN · ANY REPO WITH PLAYWRIGHT</div>
   </div>
   <h1>A ticket in.<br><span class="red">Red</span> before the fix,<br><span class="green">green</span> after it.</h1>
   <div class="lede">The agent turns a Jira ticket, a Slack post or one sentence into a Playwright test, proves it fails for the reason the ticket gives, and checks it passes on the same test code once the bug is fixed.</div>
+  <div class="cmd"><i>/scenario-test</i> PROJ-123</div>
 
   <div class="card col" style="left:100px">
     <div class="k">01 · SOURCE</div>
     <h3>What you hand it</h3>
     <div class="src">A Jira key, a Slack link or pasted post, or a sentence.</div>
-    <div class="ticket">Cart total stays at 10 after a line is removed<small>Expected 5. Actual 10.<br>Also: badge shows the wrong quantity.</small></div>
+    <div class="ticket">CSV export drops the last row<small>Expected 25 rows. Actual 24.<br>Also: file name has the wrong date.</small></div>
   </div>
 
   <div class="card col" style="left:562px">
     <div class="k">02 · SPEC</div>
     <h3>A test per requirement</h3>
-<pre><b>test</b>(<i>'R1 total after removal'</i>,
+<pre><b>test</b>(<i>'R1 exports every row'</i>,
   async () =&gt; {
-  <b>await</b> cart.remove(<i>'Pliers'</i>);
+  <b>await</b> report.export(<i>'CSV'</i>);
   <b>await test.step</b>(
-    <i>'expected: total is 5'</i>,
-    () =&gt; expect(total)
-      .toHaveText(<i>'5'</i>));
+    <i>'expected: 25 rows'</i>,
+    () =&gt; expect(rows)
+      .toHaveLength(<i>25</i>));
 });</pre>
   </div>
 
@@ -63,22 +66,22 @@
     <div class="k red">03 · RED, BEFORE FIX</div>
     <h3>Proved red</h3>
     <div class="rows">
-      <div class="r">R1 total <span class="chip red">red-matches-ticket</span></div>
-      <div class="r">R2 badge <span class="chip red">red, confirmed</span></div>
+      <div class="r">R1 rows <span class="chip red">red-matches-ticket</span></div>
+      <div class="r">R2 date <span class="chip red">red, confirmed</span></div>
       <div class="r">R3 e-mail <span class="chip amber">gap</span></div>
     </div>
-    <div class="note"><b>Likely cause</b> (hypothesis):<br><span class="mono">src/cart/total.ts:42</span>, medium</div>
+    <div class="note"><b>Likely cause</b> (hypothesis):<br><span class="mono">src/csv/export.ts:42</span>, medium</div>
   </div>
 
   <div class="card col greencol" style="left:1486px">
     <div class="k green">04 · GREEN, AFTER FIX</div>
     <h3>Passes unchanged</h3>
     <div class="rows">
-      <div class="r">R1 total <span class="chip green">passed</span></div>
-      <div class="r">R2 badge <span class="chip green">passed</span></div>
+      <div class="r">R1 rows <span class="chip green">passed</span></div>
+      <div class="r">R2 date <span class="chip green">passed</span></div>
       <div class="r">R3 e-mail <span class="chip amber">gap</span></div>
     </div>
-    <div class="note"><b>Cause check</b>: the fix commit changed <span class="mono">src/cart/total.ts</span></div>
+    <div class="note"><b>Cause check</b>: the fix commit changed <span class="mono">src/csv/export.ts</span></div>
   </div>
   <svg class="wires" id="wires" width="2000" height="1180"></svg>
 </div>

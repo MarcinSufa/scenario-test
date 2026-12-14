@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.png">
-    <img src="docs/assets/hero-light.png" width="880" alt="scenario-test, a Claude Code plugin. Headline: A ticket in. Red before the fix, green after it. Four cards run left to right. 01 Source: what you hand it, a Jira key, a Slack link or a sentence, shown as a bug report saying the cart total stays at 10 after a line is removed. 02 Spec: a test per requirement, with a Playwright snippet that removes a line and expects the total to be 5. 03 Red, before fix: requirement R1 is red-matches-ticket, R2 is red and confirmed, R3 is a gap, with a likely cause pointing at a source file and line. 04 Green, after fix: R1 and R2 pass on unchanged test code, R3 stays a gap, and a cause check says the fix commit changed the file the likely cause named.">
+    <img src="docs/assets/hero-light.png" width="880" alt="scenario-test, a Claude Code plugin for any repo with Playwright, run as /scenario-test PROJ-123. Headline: A ticket in. Red before the fix, green after it. Four cards run left to right. 01 Source: what you hand it, a Jira key, a Slack link or a sentence, shown as a bug report saying a CSV export drops the last row. 02 Spec: a test per requirement, with a Playwright snippet that exports a CSV and expects 25 rows. 03 Red, before fix: requirement R1 is red-matches-ticket, R2 is red and confirmed, R3 is a gap, with a likely cause pointing at a source file and line. 04 Green, after fix: R1 and R2 pass on unchanged test code, R3 stays a gap, and a cause check says the fix commit changed the file the likely cause named.">
   </picture>
 </p>
 
@@ -13,7 +13,7 @@
 
 **A bug report in, a Playwright test out, proved red before the fix and green after it.**
 
-You hand the agent a Jira ticket, a Slack post or one sentence. It writes a Playwright test in your repository, runs it against the app as it is today, and proves the test fails for the reason the ticket gives. Once the bug is fixed, it runs the same test code again and checks that it passes. Scripts, not the model, decide every verdict: from the Playwright report, plus your answer when a failure needs confirming.
+Run `/scenario-test` in any repository that already has Playwright and hand it a Jira ticket, a Slack post or one sentence. It writes a Playwright test in your repository, runs it against the app as it is today, and proves the test fails for the reason the ticket gives. Once the bug is fixed, it runs the same test code again and checks that it passes. Scripts, not the model, decide every verdict: from the Playwright report, plus your answer when a failure needs confirming.
 
 [What it is](#what-it-is) · [What you can feed it](#what-you-can-feed-it) · [Install](#install) · [Try it](#try-it) · [How it works](#how-it-works) · [Outcomes](#what-each-outcome-means) · [The dashboard](#the-dashboard) · [Privacy](#privacy) · [Requirements](#requirements) · [Development](#development)
 
@@ -38,7 +38,7 @@ Any of these starts the same flow. The skill works out which one it got from the
 | **Jira ticket** | `/scenario-test PROJ-123` or the issue URL | `fetch-jira.mjs` with an API token (credentials masked), else the session's Atlassian tools, else it asks you to paste the ticket |
 | **Slack message** | `/scenario-test <message link>` | A Slack tool in the session reads the message and its thread; without one it asks for a paste |
 | **Pasted Slack post** | Text starting with `Slack post:` | Read as a Slack source with no link, handy when the bot or the session has no Slack access |
-| **A sentence** | `/scenario-test The cart total should drop to 5 after removing one of two items` | Becomes a typed scenario. With no expected result stated, the skill proposes one and asserts it only after you confirm |
+| **A sentence** | `/scenario-test The CSV export should contain all 25 rows of the report` | Becomes a typed scenario. With no expected result stated, the skill proposes one and asserts it only after you confirm |
 | **No person at all** | `node scripts/headless.mjs <Jira key, issue URL or sentence>` or `--slack-file <post.txt>` | Same flow in a non-interactive session (CI, a chat bot): questions become recorded assumptions or gaps, nothing is committed or pushed |
 
 Whatever the source, the skill first writes a brief of numbered requirements in its own words and reads it back, so a vague Slack thread and a precise Jira ticket end up in the same shape. It also says which parts it could not read, such as an attachment or the rest of a thread.
@@ -67,7 +67,7 @@ Then hand it a source:
 ```text
 /scenario-test PROJ-123
 /scenario-test https://example.slack.com/archives/C0123/p1700000000000000
-/scenario-test The cart total should drop to 5 after removing one of two items priced 5
+/scenario-test The CSV export should contain all 25 rows of the report, today it has 24
 ```
 
 After the bug is fixed, verify the same test, naming the fix commit:
