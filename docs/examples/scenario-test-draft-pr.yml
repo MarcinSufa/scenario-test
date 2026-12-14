@@ -179,9 +179,10 @@ jobs:
 
           test_dir="$(jq -r .testDir .scenario-test/profile.json | tr -d '\r')"
           test_dir="${test_dir#./}"
-          test_dir="${test_dir%/}"
+          test_dir="${test_dir%/}/"
+          if [ "$test_dir" = ./ ] || [ "$test_dir" = / ]; then test_dir=; fi
           segment='[A-Za-z0-9_][A-Za-z0-9_.-]*'
-          if ! [[ "$spec" =~ ^$segment(/$segment)*\.(spec|test)\.[cm]?[jt]sx?$ ]] || [[ "$spec" != "$test_dir"/* ]]; then
+          if ! [[ "$spec" =~ ^$segment(/$segment)*\.(spec|test)\.[cm]?[jt]sx?$ ]] || [[ "$spec" != "$test_dir"* ]]; then
             no_pr "The spec path is not a plain path to a spec inside the test directory, so it was refused."
             exit 1
           fi

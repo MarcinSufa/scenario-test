@@ -155,6 +155,22 @@ test('a spec path that is not a spec inside the test directory is refused', { sk
   }
 });
 
+test('a profile whose test directory is the repository root accepts a spec anywhere but in a hidden or outside path', { skip }, () => {
+  for (const testDir of ['.', './']) {
+    const prepare = ({ repo }) => write(join(repo, '.scenario-test', 'profile.json'), JSON.stringify({ testDir }));
+    for (const specFile of ['cart.spec.ts', 'e2e/cart.spec.ts']) {
+      const pr = openPr({ ...proved, specFile }, { prepare });
+      assert.equal(pr.result.status, 0, `${testDir} ${specFile}: ${pr.stepSummary()}`);
+      assert.equal(git(pr.remote, 'diff', '--name-only', 'main', 'scenario-test/PROJ-1'), specFile);
+    }
+    for (const specFile of ['../evil.spec.ts', '/etc/evil.spec.ts', '.github/workflows/x.spec.ts', 'e2e/../../evil.spec.ts', 'ci.yml']) {
+      const pr = openPr({ ...proved, specFile }, { prepare });
+      assert.equal(pr.result.status, 1, `${testDir} ${specFile}`);
+      assert.deepEqual(pr.branches(), [], `${testDir} ${specFile}`);
+    }
+  }
+});
+
 test('a spec file that was not handed over is refused', { skip }, () => {
   const pr = openPr(proved, { spec: null });
   assert.equal(pr.result.status, 1);
