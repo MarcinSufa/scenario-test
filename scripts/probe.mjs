@@ -74,12 +74,14 @@ export async function probe({ cwd, profile, environment, route = null, withSetup
     "import { writeFileSync } from 'node:fs';",
     `test('scenario-test probe', async ({ ${pageFixture}baseURL }) => {`,
     '  let snapshot = null;',
+    '  const writeResult = (result) => writeFileSync(process.env.SCENARIO_TEST_PROBE_OUT, JSON.stringify({ baseURL: baseURL ?? null, ...result }));',
     '  if (process.env.SCENARIO_TEST_PROBE_ROUTE) {',
+    "    if (typeof page.locator('body').ariaSnapshot !== 'function') return writeResult({ routeUnsupported: true });",
     '    await page.goto(process.env.SCENARIO_TEST_PROBE_ROUTE);',
     "    await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => {});",
     "    snapshot = await page.locator('body').ariaSnapshot();",
     '  }',
-    '  writeFileSync(process.env.SCENARIO_TEST_PROBE_OUT, JSON.stringify({ baseURL: baseURL ?? null, snapshot }));',
+    '  writeResult({ snapshot });',
     '});',
   ].join('\n');
 
@@ -132,6 +134,8 @@ export async function probe({ cwd, profile, environment, route = null, withSetup
       unlinkSync(resultPath);
       return { ...emptyResult('base-url-mismatch', expectedBaseUrl, run.logFile), effectiveBaseUrl };
     }
+
+    if (output.routeUnsupported) return { ...emptyResult('route-unsupported', expectedBaseUrl, run.logFile), effectiveBaseUrl, problem: '--route needs Playwright 1.49 or newer' };
 
     let snapshot = null;
     let snapshotFile = null;

@@ -257,3 +257,21 @@ test('environmentOf returns the named environment and reports known names for an
   assert.deepEqual(environmentOf(profile, 'local'), { name: 'local', ...profile.environments.local, startedByPlaywright: true });
   assert.throws(() => environmentOf(profile, 'prod'), /local.*dev/);
 });
+
+test('runCommand may not choose a config, and a -c of another tool is left alone', () => {
+  const problemsOf = (runCommand) => validateProfile({ ...profile, runCommand });
+  for (const runCommand of [
+    'npx playwright test --config=e2e/playwright.config.ts {spec}',
+    'npx playwright test --config e2e/playwright.config.ts {spec}',
+    'npx playwright test {spec} -c e2e/playwright.config.ts',
+    'npx playwright test {spec} -c=e2e/playwright.config.ts',
+    'npx playwright test -ce2e/playwright.config.ts {spec}',
+    'npm run e2e -- -c e2e/playwright.config.ts {spec}',
+    'dotenv -c -- npx playwright test -c e2e/playwright.config.ts {spec}',
+  ]) assert.match(problemsOf(runCommand).join('; '), /runCommand must not set --config or -c.*configFiles/, runCommand);
+  for (const runCommand of [
+    'npm run e2e -- {spec}',
+    'dotenv -c -- npx playwright test {spec}',
+    'npx playwright test {spec} --project=my-chrome',
+  ]) assert.deepEqual(problemsOf(runCommand), [], runCommand);
+});

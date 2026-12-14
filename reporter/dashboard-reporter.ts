@@ -270,7 +270,7 @@ function readSource(file: string): Pick<Card, 'source' | 'sourceError'> {
 }
 
 function annotationsOf(test: TestCase, result: TestResult): TestResult['annotations'] {
-  return result.annotations.length ? result.annotations : test.annotations;
+  return result.annotations?.length ? result.annotations : test.annotations;
 }
 
 function failingTestStep(steps: TestResult['steps']): string | undefined {

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { copyFixture } from '../__fixtures__/copy-fixture.mjs';
 import { playwrightProblem, runPlaywright, specFilterPattern } from './playwright-run.mjs';
 
@@ -277,6 +278,7 @@ test('Jira credentials are not passed to the Playwright child', async () => {
   const childEnv = JSON.parse(readFileSync(r.reportFile, 'utf8')).env;
   for (const name of Object.keys(credentials)) assert.equal(childEnv[name], undefined, name);
   assert.equal(childEnv.JIRA_API_TOKEN, undefined);
+  assert.equal(childEnv.PLAYWRIGHT_JSON_OUTPUT_NAME, r.reportFile, 'Playwright before 1.45 reads only this name');
 });
 
 test('a report cannot turn a nonzero Playwright exit into green', () => {
@@ -432,4 +434,73 @@ test('a setup project has no video when it runs after its last dependency is rem
   } finally {
     optionalFx.cleanup();
   }
+});
+
+const PAGE_SPEC = "import { test, expect } from '@playwright/test';\n\ntest('page shows a heading', async ({ page }) => {\n  await page.setContent('<h1>hello</h1>');\n  await expect(page.locator('h1')).toHaveText('goodbye', { timeout: 500 });\n});\n";
+const PROJECTS = "projects: [{ name: 'setup', testMatch: /auth\\.setup\\.ts/ }, { name: 'main', testIgnore: /auth\\.setup\\.ts/, dependencies: ['setup'] }]";
+const ESM_CONFIG = `import { defineConfig } from '@playwright/test';\nexport default defineConfig({ testDir: './tests', ${PROJECTS} });\n`;
+const CJS_CONFIG = `const { defineConfig } = require('@playwright/test');\nmodule.exports = defineConfig({ testDir: './tests', ${PROJECTS} });\n`;
+
+async function runWithConfig({ configFile, config, packageJson = { name: 'fixture' }, runCommand = profile.runCommand }) {
+  const repo = copyFixture();
+  try {
+    rmSync(join(repo.dir, 'playwright.config.ts'));
+    writeFileSync(join(repo.dir, 'package.json'), JSON.stringify(packageJson));
+    writeFileSync(join(repo.dir, configFile), config);
+    writeFileSync(join(repo.dir, 'tests', 'page.spec.ts'), PAGE_SPEC);
+    const runDir = join(repo.home, 'run');
+    const before = readdirSync(repo.dir).sort();
+    const run = await runPlaywright({ cwd: repo.dir, profile: { ...profile, runCommand, configFiles: [configFile] }, environment: 'local', spec: 'tests/page.spec.ts', outDir: runDir, label: 'config', env: repo.env });
+    const log = readFileSync(run.logFile, 'utf8');
+    assert.equal(run.problem, null, log);
+    assert.equal(run.exitCode, 1, log);
+    assert.deepEqual(readdirSync(repo.dir).sort(), before, 'the generated config is removed');
+    const tests = allTests(JSON.parse(readFileSync(run.reportFile, 'utf8')));
+    const videosOf = (title) => byTitle(tests, title).tests[0].results.flatMap((result) => result.attachments).filter((attachment) => attachment.name === 'video').length;
+    assert.equal(videosOf('page shows a heading'), 1, log);
+    assert.match(readFileSync(run.dashboardFile, 'utf8'), /page shows a heading/);
+    return { tests, videosOf };
+  } finally {
+    repo.cleanup();
+  }
+}
+
+for (const [name, projects] of [['without projects', ''], ['with an empty projects list', 'projects: [], ']]) {
+  test(`a config ${name} still runs the spec, keeps its own use options and records video`, async () => {
+    const { tests } = await runWithConfig({
+      configFile: 'playwright.config.ts',
+      config: `import { defineConfig } from '@playwright/test';\nexport default defineConfig({ testDir: './tests', ${projects}use: { viewport: { width: 640, height: 480 } } });\n`,
+      runCommand: 'npx playwright test {spec}',
+    });
+    assert.equal(tests.length, 1);
+  });
+}
+
+for (const [name, options] of [
+  ['a CommonJS .js config in a repository with no tsconfig', { configFile: 'playwright.config.js', config: CJS_CONFIG }],
+  ['a .js config in import syntax in a package that is not a module', { configFile: 'playwright.config.js', config: ESM_CONFIG }],
+  ['a .js config in a module package', { configFile: 'playwright.config.js', config: ESM_CONFIG, packageJson: { name: 'fixture', type: 'module' } }],
+  ['a .cjs config in a module package', { configFile: 'playwright.config.cjs', config: CJS_CONFIG, packageJson: { name: 'fixture', type: 'module' } }],
+  ['an .mjs config', { configFile: 'playwright.config.mjs', config: ESM_CONFIG }],
+  ['an .mts config', { configFile: 'playwright.config.mts', config: ESM_CONFIG }],
+  ['a .ts config in a module package', { configFile: 'playwright.config.ts', config: ESM_CONFIG, packageJson: { name: 'fixture', type: 'module' } }],
+]) {
+  test(`${name} runs with the dashboard, video for the tested project and none for setup`, async () => {
+    const { videosOf } = await runWithConfig(options);
+    assert.equal(videosOf('authenticate'), 0);
+  });
+}
+
+test('the dashboard is written when results carry no annotations, as before Playwright 1.52', () => {
+  const reporter = fileURLToPath(new URL('../../reporter/dashboard-reporter.ts', import.meta.url)).replaceAll('\\', '/');
+  writeFileSync(join(fx.dir, 'old-results-reporter.ts'), `import DashboardReporter from '${reporter}';
+export default class extends DashboardReporter {
+  onTestEnd(test, result) { super.onTestEnd(test, { ...result, annotations: undefined }); }
+}
+`);
+  writeFileSync(join(fx.dir, 'tests', 'old-results.spec.ts'), "import { test, expect } from '@playwright/test';\ntest('old result', { annotation: { type: 'scenario', description: 'read from the test itself' } }, async () => expect(1).toBe(2));\n");
+  const dashboardDir = join(outDir, 'old-results-dashboard');
+  const { stderr } = spawnSync('npx playwright test old-results --project=main --reporter=./old-results-reporter.ts', { cwd: fx.dir, shell: true, encoding: 'utf8', env: { ...fx.env, SCENARIO_TEST_DASHBOARD_DIR: dashboardDir } });
+  assert.doesNotMatch(stderr, /could not write/);
+  assert.match(readFileSync(join(dashboardDir, 'index.html'), 'utf8'), /read from the test itself/);
 });

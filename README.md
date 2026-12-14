@@ -159,7 +159,8 @@ Each run writes a dashboard with one card per test: the requirement, its outcome
 
 - Claude Code with plugin support.
 - Node.js. CI runs Node 24.
-- A repository with Playwright and a working config. The plugin is tested with Playwright 1.65.
+- A Git repository with JavaScript or TypeScript tests on `@playwright/test` 1.42 or newer and a working config (`.ts`, `.mts`, `.js`, `.mjs` or `.cjs`). Reading a page with `probe.mjs --route` needs 1.49 or newer. CI runs Playwright 1.65.
+- A web app served over HTTP or HTTPS, with its address in Playwright's `baseURL`. The app's source code may be in another repository; the likely cause is then left out.
 - For Jira, either `JIRA_BASE_URL`, `JIRA_EMAIL` and `JIRA_API_TOKEN` in the environment (or a JSON file named by `JIRA_CREDENTIALS_FILE`) for `fetch-jira.mjs`, or an Atlassian tool in the session, or a pasted ticket.
 - For Slack, a session tool that reads the message and its thread, or a pasted post.
 

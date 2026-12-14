@@ -29,6 +29,12 @@ export function repoSlug(cwd) {
   return `local-${basename(dirname(resolve(cwd, commonDir))).toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
 }
 
+// A wrapper such as dotenv has a -c of its own, so only the arguments Playwright receives are read.
+function choosesConfig(runCommand) {
+  const playwrightArgs = runCommand.split(/\bplaywright\s+test\b|\s--\s/).at(-1);
+  return /(?:^|\s)(?:--config(?=[\s=]|$)|-c)/.test(playwrightArgs);
+}
+
 export function validateProfile(value) {
   const problems = [];
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return ['profile must be an object'];
@@ -37,6 +43,7 @@ export function validateProfile(value) {
   if (typeof value.specPath !== 'string' || !value.specPath) problems.push('specPath must be a non-empty string');
   if (typeof value.probePath !== 'string' || !value.probePath) problems.push('probePath must be a non-empty string');
   if (typeof value.runCommand !== 'string' || !value.runCommand.includes('{spec}')) problems.push('runCommand must contain {spec}');
+  else if (choosesConfig(value.runCommand)) problems.push('runCommand must not set --config or -c, because the plugin passes its own; name the config file in configFiles instead');
   if (!Array.isArray(value.configFiles) || value.configFiles.some((file) => typeof file !== 'string')) problems.push('configFiles must be an array of paths');
   if (!value.environments || typeof value.environments !== 'object' || Array.isArray(value.environments) || Object.keys(value.environments).length === 0) {
     problems.push('environments must contain at least one environment');

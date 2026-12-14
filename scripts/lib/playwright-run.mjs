@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { createWriteStream, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { environmentOf, assertSafeRelativePath, requiredSecrets } from './context.mjs';
 import { JIRA_ENV_NAMES } from './privacy.mjs';
@@ -48,19 +48,32 @@ export function specFilterPattern(cwd, spec, testDir) {
   return `^(?:${[...paths].map(escapePathForRegex).join('|')})$`;
 }
 
-// Setup and teardown projects stay unrecorded: their pages sign in and a video would show the credentials.
-function generatedConfigSource(baseConfig, skipSetup) {
-  const base = `./${baseConfig.replace(/\.ts$/, '')}`;
-  return `import base from ${JSON.stringify(base)};
+function isCommonJs(configPath) {
+  if (configPath.endsWith('.cjs')) return true;
+  if (!configPath.endsWith('.js')) return false;
+  for (let dir = dirname(configPath); ; dir = dirname(dir)) {
+    const packageFile = join(dir, 'package.json');
+    if (existsSync(packageFile)) return JSON.parse(readFileSync(packageFile, 'utf8')).type !== 'module';
+    if (dir === dirname(dir)) return true;
+  }
+}
 
-const helpers = new Set((base.projects ?? []).flatMap((p) => [...(p.dependencies ?? []), ...(p.teardown ? [p.teardown] : [])]));
-const skipped = new Map((base.projects ?? []).filter((p) => ${JSON.stringify(skipSetup)}.includes(p.name)).map((p) => [p.name, p.dependencies ?? []]));
+// Setup and teardown projects stay unrecorded: their pages sign in and a video would show the credentials.
+function generatedConfigSource(configPath, skipSetup) {
+  const commonJs = isCommonJs(configPath);
+  const specifier = JSON.stringify(`./${basename(configPath)}`);
+  // Playwright also accepts import syntax in a .js config of a CommonJS package; require then returns it under default.
+  const load = commonJs ? `const loaded = require(${specifier});\nconst base = loaded.default ?? loaded;` : `import base from ${specifier};`;
+  return `${load}
+
+const { projects = [], ...rest } = base;
+const helpers = new Set(projects.flatMap((p) => [...(p.dependencies ?? []), ...(p.teardown ? [p.teardown] : [])]));
+const skipped = new Map(projects.filter((p) => ${JSON.stringify(skipSetup)}.includes(p.name)).map((p) => [p.name, p.dependencies ?? []]));
 const withoutSkipped = (names) => [...new Set(names.flatMap((name) => (skipped.has(name) ? withoutSkipped(skipped.get(name)) : [name])))];
 
-export default {
-  ...base,
-  projects: (base.projects ?? []).map((p) => (helpers.has(p.name) ? p : { ...p, dependencies: withoutSkipped(p.dependencies ?? []), use: { ...p.use, video: 'on' } })),
-};
+${commonJs ? 'module.exports =' : 'export default'} projects.length
+  ? { ...rest, projects: projects.map((p) => (helpers.has(p.name) ? p : { ...p, dependencies: withoutSkipped(p.dependencies ?? []), use: { ...p.use, video: 'on' } })) }
+  : { ...rest, use: { ...rest.use, video: 'on' } };
 `;
 }
 
@@ -80,8 +93,8 @@ export async function runPlaywright({ cwd, profile, environment, spec, outDir, l
   const artifactsDir = resolve(outDir, `${fileBase}-artifacts`);
   const reporterPath = fileURLToPath(new URL('../../reporter/dashboard-reporter.ts', import.meta.url));
   const specPattern = specFilterPattern(cwd, safeSpec, profile.testDir);
-  const baseConfig = profile.configFiles?.[0];
-  const videoConfig = baseConfig ? resolve(cwd, dirname(baseConfig), `.scenario-test-${fileBase}.config.ts`) : null;
+  const baseConfig = profile.configFiles?.[0] ? resolve(cwd, profile.configFiles[0]) : null;
+  const videoConfig = baseConfig ? join(dirname(baseConfig), `.scenario-test-${fileBase}.config${extname(baseConfig)}`) : null;
   const configFlag = videoConfig ? ` --config="${videoConfig}"` : '';
   const command = `${profile.runCommand.replaceAll('{spec}', `"${specPattern}"`)}${configFlag} --reporter=list,json,"${reporterPath}" --retries=0 --output="${artifactsDir}"`;
   const childEnv = {
@@ -89,6 +102,7 @@ export async function runPlaywright({ cwd, profile, environment, spec, outDir, l
     SCENARIO_TEST_REQUIREMENTS_FILE: join(outDir, 'requirements.json'),
     ...extraEnv,
     PLAYWRIGHT_JSON_OUTPUT_FILE: reportFile,
+    PLAYWRIGHT_JSON_OUTPUT_NAME: reportFile,
     SCENARIO_TEST_DASHBOARD_DIR: dashboardDir,
     SCENARIO_TEST_MASK_VALUES: JSON.stringify(Object.values(requiredSecrets(cwd, profile, env)).filter(Boolean)),
   };
@@ -96,7 +110,7 @@ export async function runPlaywright({ cwd, profile, environment, spec, outDir, l
   const jiraNames = new Set(JIRA_ENV_NAMES.map((name) => name.toUpperCase()));
   for (const name of Object.keys(childEnv)) if (jiraNames.has(name.toUpperCase())) delete childEnv[name];
 
-  if (videoConfig) writeFileSync(videoConfig, generatedConfigSource(basename(baseConfig), skipSetup), { flag: 'wx' });
+  if (videoConfig) writeFileSync(videoConfig, generatedConfigSource(baseConfig, skipSetup), { flag: 'wx' });
   try {
     return await spawnRun({ command, cwd, childEnv, logFile, reportFile, dashboardFile });
   } finally {
