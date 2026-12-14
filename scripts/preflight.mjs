@@ -76,16 +76,21 @@ function answersOnLoopback(port) {
   });
 }
 
-function listenerCommandLine(port) {
+const splitCommandLine = (commandLine) => [...commandLine.matchAll(/"([^"]*)"|(\S+)/g)].map(([, quoted, bare]) => quoted ?? bare);
+
+function listenerArgs(port) {
   try {
     if (process.platform === 'win32') {
       const script = `$p = (Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess; if ($p) { (Get-CimInstance Win32_Process -Filter "ProcessId=$p").CommandLine }`;
-      return execFileSync('powershell', ['-NoProfile', '-Command', script], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || null;
+      return splitCommandLine(execFileSync('powershell', ['-NoProfile', '-Command', script], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
     }
     const pid = execFileSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\n')[0].trim();
-    return pid ? execFileSync('ps', ['-o', 'command=', '-p', pid], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || null : null;
+    if (!pid) return [];
+    // ps prints arguments without quotes, so a folder with a space in its name would be cut there.
+    if (process.platform === 'linux') return readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0');
+    return splitCommandLine(execFileSync('ps', ['-o', 'command=', '-p', pid], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
   } catch {
-    return null;
+    return [];
   }
 }
 
@@ -105,9 +110,7 @@ export async function foreignServer(cwd, baseUrl) {
   }
   const port = portOf(url);
   if (!(await isLoopback(url.hostname)) || !(await answersOnLoopback(port))) return null;
-  const commandLine = listenerCommandLine(port);
-  const args = [...(commandLine || '').matchAll(/"([^"]*)"|(\S+)/g)].map(([, quoted, bare]) => quoted ?? bare);
-  const match = args.map((arg) => arg.match(/^(.+?)[\\/]node_modules[\\/]/)).find(Boolean);
+  const match = listenerArgs(port).map((arg) => arg.match(/^(.+?)[\\/]node_modules[\\/]/)).find(Boolean);
   if (!match) return null;
   const checkout = normalisedPath(match[1]);
   const here = normalisedPath(resolve(cwd));

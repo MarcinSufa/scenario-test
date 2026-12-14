@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { copyFixture } from '../__fixtures__/copy-fixture.mjs';
 import { runPlaywright } from './playwright-run.mjs';
 import { classifyReport, confirmationErrorHash, confirmationStep, matchesActual, receivedValueOf, setupFailure, summarise } from './classify.mjs';
@@ -153,12 +153,13 @@ test('a report with setup and teardown projects accepts setup and teardown specs
 });
 
 test('only an exact absolute spec path is classified', () => {
-  const report = { config: { rootDir: 'C:/repo/tests' }, suites: [{ specs: [
-    { title: 'requested', file: 'C:/repo/tests/cart.spec.ts', tests: [{ projectName: 'main', results: [{ status: 'passed' }] }] },
-    { title: 'nested lookalike', file: 'C:/repo/tests/tests/cart.spec.ts', tests: [{ projectName: 'main', results: [{ status: 'passed' }] }] },
+  const root = resolve('/repo').replaceAll('\\', '/');
+  const report = { config: { rootDir: `${root}/tests` }, suites: [{ specs: [
+    { title: 'requested', file: `${root}/tests/cart.spec.ts`, tests: [{ projectName: 'main', results: [{ status: 'passed' }] }] },
+    { title: 'nested lookalike', file: `${root}/tests/tests/cart.spec.ts`, tests: [{ projectName: 'main', results: [{ status: 'passed' }] }] },
   ] }] };
-  const result = classifyReport(report, { cwd: 'C:/repo', specFile: 'tests/cart.spec.ts', requirements: [] });
-  assert.equal(result.problem, 'Playwright ran other spec files: C:/repo/tests/tests/cart.spec.ts');
+  const result = classifyReport(report, { cwd: root, specFile: 'tests/cart.spec.ts', requirements: [] });
+  assert.equal(result.problem, `Playwright ran other spec files: ${root}/tests/tests/cart.spec.ts`);
   assert.equal(result.tests.length, 1);
   assert.equal(result.tests[0].title, 'requested');
 });
