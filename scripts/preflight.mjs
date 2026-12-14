@@ -8,6 +8,7 @@ import { connect } from 'node:net';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { environmentOf, homeDir, loadProfile, readEnvFile, repoSlug, assertSafeRelativePath } from './lib/context.mjs';
+import { recordStage } from './lib/outcome.mjs';
 
 export const PROBE_MARKER = '// scenario-test probe: written and deleted by the plugin';
 
@@ -168,6 +169,7 @@ async function main() {
   const { profile } = loadProfile(cwd);
   const result = await preflight({ cwd, profile, environment: environment || profile.redEnvironment });
   process.stdout.write(`${JSON.stringify(result)}\n`);
+  recordStage('preflight', result);
   if (!result.ok) process.exitCode = 1;
 }
 
@@ -176,6 +178,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     await main();
   } catch (error) {
     process.stderr.write(`${JSON.stringify({ ok: false, error: error.message })}\n`);
+    recordStage('preflight', { problem: error.message });
     process.exitCode = 1;
   }
 }

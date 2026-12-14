@@ -49,20 +49,22 @@ export function specFilterPattern(cwd, spec, testDir) {
 }
 
 // Setup and teardown projects stay unrecorded: their pages sign in and a video would show the credentials.
-function videoConfigSource(baseConfig) {
+function generatedConfigSource(baseConfig, skipSetup) {
   const base = `./${baseConfig.replace(/\.ts$/, '')}`;
   return `import base from ${JSON.stringify(base)};
 
 const helpers = new Set((base.projects ?? []).flatMap((p) => [...(p.dependencies ?? []), ...(p.teardown ? [p.teardown] : [])]));
+const skipped = new Map((base.projects ?? []).filter((p) => ${JSON.stringify(skipSetup)}.includes(p.name)).map((p) => [p.name, p.dependencies ?? []]));
+const withoutSkipped = (names) => [...new Set(names.flatMap((name) => (skipped.has(name) ? withoutSkipped(skipped.get(name)) : [name])))];
 
 export default {
   ...base,
-  projects: (base.projects ?? []).map((p) => (helpers.has(p.name) ? p : { ...p, use: { ...p.use, video: 'on' } })),
+  projects: (base.projects ?? []).map((p) => (helpers.has(p.name) ? p : { ...p, dependencies: withoutSkipped(p.dependencies ?? []), use: { ...p.use, video: 'on' } })),
 };
 `;
 }
 
-export async function runPlaywright({ cwd, profile, environment, spec, outDir, label, extraEnv = {}, env = process.env, now = new Date() }) {
+export async function runPlaywright({ cwd, profile, environment, spec, outDir, label, extraEnv = {}, env = process.env, now = new Date(), skipSetup = [] }) {
   const safeSpec = assertSafeRelativePath(spec);
   const selectedEnvironment = environmentOf(profile, environment);
   const fileBase = `${label}-${timestamp(now)}`;
@@ -94,7 +96,7 @@ export async function runPlaywright({ cwd, profile, environment, spec, outDir, l
   const jiraNames = new Set(JIRA_ENV_NAMES.map((name) => name.toUpperCase()));
   for (const name of Object.keys(childEnv)) if (jiraNames.has(name.toUpperCase())) delete childEnv[name];
 
-  if (videoConfig) writeFileSync(videoConfig, videoConfigSource(basename(baseConfig)), { flag: 'wx' });
+  if (videoConfig) writeFileSync(videoConfig, generatedConfigSource(basename(baseConfig), skipSetup), { flag: 'wx' });
   try {
     return await spawnRun({ command, cwd, childEnv, logFile, reportFile, dashboardFile });
   } finally {

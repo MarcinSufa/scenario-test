@@ -4,7 +4,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { copyFixture } from '../__fixtures__/copy-fixture.mjs';
 import { runPlaywright } from './playwright-run.mjs';
-import { classifyReport, confirmationErrorHash, confirmationStep, matchesActual, receivedValueOf, summarise } from './classify.mjs';
+import { classifyReport, confirmationErrorHash, confirmationStep, matchesActual, receivedValueOf, setupFailure, summarise } from './classify.mjs';
 
 const LOCATOR_TEXT_MESSAGE = 'Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  locator(\'#t\')\nExpected: \u001b[32m"5"\u001b[39m\nReceived: \u001b[31m"10"\u001b[39m\nTimeout:  500ms\n\nCall log:\n\u001b[2m  - Expect "toHaveText" locator(\'#t\') with timeout 500ms\u001b[22m\n\u001b[2m  - waiting for locator(\'#t\')\u001b[22m\n\u001b[2m    6 \u00d7 locator resolved to <p id="t">10</p>\u001b[22m\n\u001b[2m      - unexpected value "10"\u001b[22m\n';
 const LOCATOR_MISSING_MESSAGE = 'Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator: locator(\'#missing\')\nExpected: \u001b[32m"5"\u001b[39m\nTimeout: 500ms\nError: element(s) not found\n\nCall log:\n\u001b[2m  - Expect "toHaveText" locator(\'#missing\') with timeout 500ms\u001b[22m\n\u001b[2m  - waiting for locator(\'#missing\')\u001b[22m\n';
@@ -192,14 +192,96 @@ test('a coloured assertion message is stored clean and matches the stated actual
   assert.equal(result.tests[0].message.includes('\u001b'), false);
 });
 
-test('a run whose login project failed is inconclusive', () => {
+test('a run whose login project failed names the setup dependency', () => {
   const result = classifyReport(loginFailureReport, { cwd: fx.dir, specFile: 'tests/demo-1-cart-total.spec.ts', requirements });
-  assert.match(result.problem, /R1 total after removing a line/);
+  assert.equal(result.kind, 'dependency-failed');
+  assert.match(result.problem, /Setup project "setup" failed at "authenticate"/);
+  assert.equal(result.failure.project, 'setup');
+  assert.equal(result.failure.file, 'tests/auth.setup.ts');
+  assert.equal(result.failure.title, 'authenticate');
+  assert.equal(result.failure.status, 'failed');
+  assert.match(result.failure.location, /^tests\/auth\.setup\.ts:\d+$/);
+});
+
+test('setup failures report their location and expose only a masked first message line in test data environments', () => {
+  const secret = 'fixture-secret-value';
+  const report = {
+    config: { rootDir: join(fx.dir, 'tests'), projects: [{ name: 'setup' }, { name: 'main' }] },
+    suites: [{ specs: [
+      { title: 'cart scenario', file: 'demo-1-cart-total.spec.ts', tests: [{ projectName: 'main', results: [] }] },
+      { title: `authenticate ${secret}`, file: 'auth.setup.ts', tests: [{ projectName: 'setup', results: [{ status: 'failed', error: { message: `\u001b[31mlogin failed for ${secret}\u001b[0m\nCall log:\n  typed ${secret}`, location: { file: join(fx.dir, 'tests', 'auth.setup.ts'), line: 4 } } }] }] },
+    ] }] };
+  const failure = setupFailure(report, { cwd: fx.dir, specFile: 'tests/demo-1-cart-total.spec.ts', testDataOnly: true, secrets: { FIXTURE_USER: secret } });
+  assert.deepEqual(failure, { project: 'setup', file: 'tests/auth.setup.ts', title: 'authenticate [masked]', status: 'failed', location: 'tests/auth.setup.ts:4', message: 'login failed for [masked]' });
+  assert.doesNotMatch(JSON.stringify(failure), new RegExp(secret));
+});
+
+test('a timing out setup dependency is classified and its message is omitted outside test data environments', () => {
+  const report = {
+    config: { rootDir: join(fx.dir, 'tests'), projects: [{ name: 'setup' }, { name: 'main' }] },
+    suites: [{ specs: [
+      { title: 'cart scenario', file: 'demo-1-cart-total.spec.ts', tests: [{ projectName: 'main', results: [] }] },
+      { title: 'authenticate', file: 'auth.setup.ts', tests: [{ projectName: 'setup', results: [{ status: 'timedOut', error: { message: 'login timed out\u001b[31m\nCall log:\n  typed hidden-value', location: { file: join(fx.dir, 'tests', 'auth.setup.ts'), line: 8 } } }] }] },
+    ] }] };
+  const failure = setupFailure(report, { cwd: fx.dir, specFile: 'tests/demo-1-cart-total.spec.ts', testDataOnly: false, secrets: { FIXTURE_USER: 'hidden-value' } });
+  assert.deepEqual(failure, { project: 'setup', file: 'tests/auth.setup.ts', title: 'authenticate', status: 'timedOut', location: 'tests/auth.setup.ts:8' });
+  const testDataFailure = setupFailure(report, { cwd: fx.dir, specFile: 'tests/demo-1-cart-total.spec.ts', testDataOnly: true, secrets: { FIXTURE_USER: 'hidden-value' } });
+  assert.equal(testDataFailure.message, 'login timed out');
+  assert.doesNotMatch(JSON.stringify(testDataFailure), /hidden-value/);
+  const outside = setupFailure(JSON.parse(JSON.stringify(report).replace('"line":8', '"line":8,"column":1').replace(/"file":"[^"]*auth\.setup\.ts","line"/, '"file":"C:/elsewhere/auth.setup.ts","line"')), { cwd: fx.dir, specFile: 'tests/demo-1-cart-total.spec.ts' });
+  assert.equal(outside.location, null);
+  const classified = classifyReport(report, { cwd: fx.dir, specFile: 'tests/demo-1-cart-total.spec.ts', requirements, testDataOnly: false, secrets: { FIXTURE_USER: 'hidden-value' } });
+  assert.equal(classified.kind, 'dependency-failed');
+  assert.deepEqual(classified.failure, failure);
+  assert.equal(classified.problem, 'Setup project "setup" failed at "authenticate"');
+});
+
+test('a failed seed project is reported when the requested scenario did not start', () => {
+  const result = classifyReport({
+    config: { rootDir: 'C:/repo/tests', projects: [{ name: 'seed' }, { name: 'scenario' }] },
+    suites: [{ specs: [
+      { title: 'scenario', file: 'cart.spec.ts', tests: [{ projectName: 'scenario', results: [] }] },
+      { title: 'seed workspace', file: 'seed.setup.ts', tests: [{ projectName: 'seed', results: [{ status: 'failed' }] }] },
+    ] }] },
+  { cwd: 'C:/repo', specFile: 'tests/cart.spec.ts', requirements: [] });
+  assert.equal(result.kind, 'dependency-failed');
+  assert.equal(result.failure.project, 'seed');
+  assert.equal(result.failure.title, 'seed workspace');
+  assert.equal(result.problem, 'Setup project "seed" failed at "seed workspace"');
+});
+
+test('setup failure selection uses the last result and skips projects used by the requested spec', () => {
+  const report = {
+    config: { rootDir: 'C:/repo/tests' },
+    suites: [{ specs: [
+      { title: 'scenario', file: 'cart.spec.ts', tests: [{ projectName: 'main', results: [] }] },
+      { title: 'same project failure', file: 'shared.setup.ts', tests: [{ projectName: 'main', results: [{ status: 'failed' }] }] },
+      { title: 'recovered setup', file: 'auth.setup.ts', tests: [{ projectName: 'setup', results: [{ status: 'failed' }, { status: 'passed' }] }] },
+      { title: 'seed workspace', file: 'seed.setup.ts', tests: [{ projectName: 'seed', results: [{ status: 'timedOut' }] }] },
+    ] }] };
+  const failure = setupFailure(report, { cwd: 'C:/repo', specFile: 'tests/cart.spec.ts' });
+  assert.equal(failure.project, 'seed');
+  assert.equal(failure.title, 'seed workspace');
+  assert.equal(failure.status, 'timedOut');
+});
+
+test('a setup failure does not replace a conclusive scenario result or a higher priority report problem', () => {
+  const report = {
+    config: { rootDir: join(fx.dir, 'tests'), projects: [{ name: 'setup' }, { name: 'main' }] },
+    suites: [{ specs: [
+      { title: 'cart scenario', file: 'demo-1-cart-total.spec.ts', tests: [{ projectName: 'main', results: [{ status: 'passed' }] }] },
+      { title: 'authenticate', file: 'auth.setup.ts', tests: [{ projectName: 'setup', results: [{ status: 'failed' }] }] },
+    ] }] };
+  const options = { cwd: fx.dir, specFile: 'tests/demo-1-cart-total.spec.ts', requirements };
+  assert.equal(classifyReport(report, options).kind, null);
+  assert.equal(classifyReport({ ...report, errors: [{ message: 'run broke' }] }, options).problem, 'Run level error: run broke');
 });
 
 test('a run level error is inconclusive', () => {
   const result = classifyReport({ ...report, errors: [{ message: 'boom' }] }, { cwd: fx.dir, specFile: 'tests/demo-1-cart-total.spec.ts', requirements });
   assert.match(result.problem, /boom/);
+  assert.equal(result.kind, null);
+  assert.equal(result.failure, null);
 });
 
 test('summarise counts per requirement', () => {
@@ -293,6 +375,18 @@ test('an expected-step error that failed the test still proves the ticket', () =
   assert.equal(fact.outcome, 'red-matches-ticket');
 });
 
+test('a derived actual never self-confirms a matching red and is carried only when it matches', () => {
+  const error = (received) => ({ status: 'failed', errors: [{ message: `Expected: 5\nReceived: ${received}` }], steps: [{ title: 'expected: total is 5', error: { message: `Expected: 5\nReceived: ${received}` } }] });
+  const requirement = { id: 'R1', text: 'total', actual: '10', actualSource: 'derived', actualReasoning: 'The fixture sets the initial cart total.' };
+  const matching = oneTest(error('10'), requirement);
+  assert.equal(matching.outcome, 'red-unconfirmed');
+  assert.deepEqual(matching.derivedActual, { value: '10', reasoning: 'The fixture sets the initial cart total.' });
+  const different = oneTest(error('12'), requirement);
+  assert.equal(different.outcome, 'red-unconfirmed');
+  assert.equal(Object.hasOwn(different, 'derivedActual'), false);
+  assert.equal(oneTest(error('10'), { ...requirement, actualSource: 'ticket' }).outcome, 'red-matches-ticket');
+});
+
 test('a locator that fails outside any step is a test bug even when the code next to it waits for a response', async () => {
   const spec = 'tests/locator-near-wait.spec.ts';
   writeFileSync(join(fx.dir, spec), `import { test, expect } from '@playwright/test';
@@ -315,4 +409,15 @@ test('a dialog looked up by a name it does not have', { annotation: { type: 'req
   } finally {
     rmSync(join(fx.dir, spec), { force: true });
   }
+});
+
+test('simulated annotations add their description to the test fact only', () => {
+  const report = {
+    config: { rootDir: fx.dir },
+    suites: [{ file: 'tests/demo-1-cart-total.spec.ts', specs: [{ title: 'R1 simulated total', file: 'tests/demo-1-cart-total.spec.ts', tests: [{ projectName: 'main', annotations: [{ type: 'requirement', description: 'R1' }, { type: 'simulated', description: 'patched the shipping response' }], results: [{ status: 'passed' }] }] }] }],
+  };
+  const { tests } = classifyReport(report, { cwd: fx.dir, specFile: 'tests/demo-1-cart-total.spec.ts', requirements });
+  assert.deepEqual(tests[0].simulated, ['patched the shipping response']);
+  const plain = classifyReport({ ...report, suites: [{ ...report.suites[0], specs: [{ ...report.suites[0].specs[0], tests: [{ ...report.suites[0].specs[0].tests[0], annotations: [{ type: 'requirement', description: 'R1' }] }] }] }] }, { cwd: fx.dir, specFile: 'tests/demo-1-cart-total.spec.ts', requirements }).tests[0];
+  assert.equal(Object.hasOwn(plain, 'simulated'), false);
 });

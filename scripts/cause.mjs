@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { evidenceDir, loadProfile, specNameOf, withSpecLock } from './lib/context.mjs';
 import { validateCause, withCause } from './lib/cause.mjs';
 import { assertEvidenceSpec, readEvidence, writeEvidence } from './lib/evidence.mjs';
+import { appTree } from './lib/snapshot.mjs';
 
 const USAGE = 'Usage: node scripts/cause.mjs --spec <spec-path> < cause.json';
 
@@ -21,13 +22,15 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     await withSpecLock(dir, spec, async () => {
       const evidence = readEvidence(dir);
       if (!evidence?.red) throw new Error('A red run is required before writing a likely cause');
-      const cause = { ...validateCause(input, { tests: evidence.red.tests, cwd }), commit: evidence.red.commit ?? null, date: new Date().toISOString() };
+      const valid = validateCause(input, { tests: evidence.red.tests, cwd });
+      const writtenAfterFix = Boolean(evidence.red.appSnapshot) && appTree({ cwd, profile }) !== evidence.red.appSnapshot;
+      const cause = { ...valid, commit: evidence.red.commit ?? null, date: new Date().toISOString(), ...(writtenAfterFix ? { writtenAfterFix } : {}) };
       const dashboard = evidence.red.dashboard && existsSync(evidence.red.dashboard) ? evidence.red.dashboard : null;
       const html = dashboard ? withCause(readFileSync(dashboard, 'utf8'), cause) : null;
       evidence.red.causes = [...(evidence.red.causes ?? []).filter((item) => !(item.test === cause.test && item.project === cause.project)), cause];
       const evidenceFile = writeEvidence(dir, evidence);
       if (html) writeFileSync(dashboard, html, 'utf8');
-      process.stdout.write(`${JSON.stringify({ evidenceFile, dashboard })}\n`);
+      process.stdout.write(`${JSON.stringify({ evidenceFile, dashboard, writtenAfterFix })}\n`);
     });
   } catch (error) {
     console.error(error.message);

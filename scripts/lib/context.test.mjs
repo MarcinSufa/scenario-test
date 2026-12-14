@@ -17,6 +17,7 @@ import {
   validateProfile,
   withSpecLock,
 } from './context.mjs';
+import * as contextExports from './context.mjs';
 
 const profile = {
   version: 1,
@@ -132,6 +133,33 @@ test('validateProfile names each problem', () => {
     [Object.fromEntries(Object.entries(profile).filter(([key]) => key !== 'probePath')), 'probePath'],
   ];
   for (const [value, term] of invalidProfiles) assert.ok(validateProfile(value).some((problem) => problem.includes(term)), `Expected a ${term} problem`);
+});
+
+test('optionalSetup validates its shape, entries, values, and generated-config requirement', () => {
+  const invalidProfiles = [
+    [{ ...profile, optionalSetup: [] }, 'optionalSetup'],
+    [{ ...profile, optionalSetup: null }, 'optionalSetup'],
+    [{ ...profile, optionalSetup: 'seed' }, 'optionalSetup'],
+    [{ ...profile, optionalSetup: { seed: null } }, 'optionalSetup'],
+    [{ ...profile, optionalSetup: { seed: [] } }, 'optionalSetup'],
+    [{ ...profile, optionalSetup: { seed: { provides: '' } } }, 'optionalSetup'],
+    [{ ...profile, optionalSetup: { seed: { provides: 1 } } }, 'optionalSetup'],
+    [{ ...profile, optionalSetup: { seed: { provides: 'cart data', dataFile: '' } } }, 'optionalSetup'],
+    [{ ...profile, optionalSetup: { seed: { provides: 'cart data', dataFile: 1 } } }, 'optionalSetup'],
+    [{ ...profile, configFiles: [], optionalSetup: { seed: { provides: 'cart data' } } }, 'optionalSetup'],
+  ];
+  for (const [value, term] of invalidProfiles) assert.ok(validateProfile(value).some((problem) => problem.includes(term)), `Expected an ${term} problem`);
+  assert.deepEqual(validateProfile({ ...profile, optionalSetup: { seed: { provides: 'cart data', dataFile: 'tests/seed.json' } } }), []);
+  assert.deepEqual(validateProfile(profile), []);
+});
+
+test('skippedSetup preserves profile order and rejects unknown requested names', () => {
+  assert.equal(typeof contextExports.skippedSetup, 'function');
+  const selectedProfile = { ...profile, optionalSetup: { seed: { provides: 'records' }, catalog: { provides: 'catalog' } } };
+  assert.deepEqual(contextExports.skippedSetup(selectedProfile), ['seed', 'catalog']);
+  assert.deepEqual(contextExports.skippedSetup(selectedProfile, ['catalog']), ['seed']);
+  assert.deepEqual(contextExports.skippedSetup(profile), []);
+  assert.throws(() => contextExports.skippedSetup(selectedProfile, ['login']), /Unknown optional setup login\. Known: seed, catalog/);
 });
 
 test('readEnvFile reads names and values and tolerates a missing file', () => {

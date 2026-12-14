@@ -1,15 +1,17 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { classifyReport, confirmationStep, summarise } from './lib/classify.mjs';
+import { causesMissing } from './lib/cause.mjs';
+import { classifyReport, confirmationStep, splitUncommitted, stoppedBySetup, summarise } from './lib/classify.mjs';
 import { assertEvidenceSpec, readEvidence, readRequirements, writeEvidence, expectedStepChanges } from './lib/evidence.mjs';
-import { evidenceDir, environmentOf, loadProfile, requiredSecrets, specNameOf, withSpecLock } from './lib/context.mjs';
+import { evidenceDir, environmentOf, loadProfile, requiredSecrets, skippedSetup, specNameOf, withSpecLock } from './lib/context.mjs';
+import { recordStage } from './lib/outcome.mjs';
 import { commitOf, nextRunDate, playwrightProblem, runPlaywright } from './lib/playwright-run.mjs';
-import { takeSnapshot, updateSnapshotRef } from './lib/snapshot.mjs';
+import { appTree, takeSnapshot, uncommittedFiles, updateSnapshotRef } from './lib/snapshot.mjs';
 import { expectedSteps, testCalls } from './lib/spec-parse.mjs';
 import { foreignServerProblem } from './preflight.mjs';
 import { readLastProbe } from './probe.mjs';
-import { maskCredentials } from './lib/privacy.mjs';
+import { maskCredentials, maskDeep } from './lib/privacy.mjs';
 
 function argsOf(argv) {
   let spec;
@@ -29,17 +31,27 @@ function argsOf(argv) {
 
 const RUN_BUDGET = 3;
 
-function redRunsIn(dir) {
-  try { return readdirSync(dir).filter((name) => /^red-.+\.log$/.test(name)).length; } catch { return 0; }
+function spentRun(logFile, options) {
+  try { return !stoppedBySetup(JSON.parse(readFileSync(logFile.replace(/\.log$/, '.report.json'), 'utf8')), options); } catch { return true; }
+}
+
+function redRunsIn(dir, options) {
+  try { return readdirSync(dir).filter((name) => /^red-.+\.log$/.test(name) && spentRun(join(dir, name), options)).length; } catch { return 0; }
 }
 
 function sameBaseUrl(first, second) {
   return first.replace(/\/$/, '') === second.replace(/\/$/, '');
 }
 
-function safeFact(fact, testDataOnly, secrets) {
-  const { message, ...rest } = fact;
-  const masked = { ...rest, stepTitle: rest.stepTitle && maskCredentials(rest.stepTitle, secrets).text };
+function safeFact(fact, testDataOnly, secrets, sourceLines) {
+  const { message, errorLine, ...rest } = fact;
+  const assertion = sourceLines[errorLine - 1]?.trim();
+  const masked = {
+    ...rest,
+    stepTitle: rest.stepTitle && maskCredentials(rest.stepTitle, secrets).text,
+    ...(rest.derivedActual ? { derivedActual: maskDeep(rest.derivedActual, secrets) } : {}),
+    ...(assertion ? { assertion: { line: errorLine, text: maskCredentials(assertion, secrets).text } } : {}),
+  };
   return testDataOnly && message ? { ...masked, message: maskCredentials(message, secrets).text } : masked;
 }
 
@@ -53,7 +65,7 @@ async function runUnlocked({ cwd = process.cwd(), spec, environment, replaceRed 
   const selectedName = environment || profile.redEnvironment;
   const selectedEnvironment = environmentOf(profile, selectedName);
   const dir = evidenceDir(cwd, specNameOf(spec, profile), env);
-  const earlierRuns = redRunsIn(dir);
+  const earlierRuns = Math.max(redRunsIn(dir, { cwd, specFile: spec }), readEvidence(dir)?.red?.runs ?? 0);
   if (earlierRuns >= RUN_BUDGET && !overBudget) {
     return inconclusive(`Repair budget spent: ${earlierRuns} runs of this spec (the first run and two repair runs); stop and report, or rerun with --over-budget if the person asks for another run`);
   }
@@ -61,8 +73,10 @@ async function runUnlocked({ cwd = process.cwd(), spec, environment, replaceRed 
   if (serverProblem) return inconclusive(serverProblem);
   try { assertEvidenceSpec(dir, spec); } catch (error) { return inconclusive(error.message); }
   let brief;
+  let skipSetup;
   try {
     brief = readRequirements(dir);
+    skipSetup = skippedSetup(profile, brief.needsSetup);
   } catch (error) {
     return inconclusive(error.message);
   }
@@ -80,13 +94,19 @@ async function runUnlocked({ cwd = process.cwd(), spec, environment, replaceRed 
   } catch {
     return inconclusive('Could not snapshot the test code');
   }
+  let appSnapshot;
+  try {
+    appSnapshot = appTree({ cwd, profile });
+  } catch {
+    return inconclusive('Could not snapshot the app code');
+  }
   const sourceBeforeRun = readFileSync(resolve(cwd, spec), 'utf8');
   const expectedStepsBeforeRun = expectedSteps(sourceBeforeRun);
   const expectedChanges = expectedStepChanges(previous?.red?.expectedSteps || [], expectedStepsBeforeRun);
   if (previous?.red && expectedChanges.length && !replaceRed) {
     return inconclusive(`Expected steps changed (${expectedChanges.join(', ')}); rerun with --replace-red`);
   }
-  const result = await runPlaywright({ cwd, profile, environment: selectedName, spec, outDir: dir, label: 'red', extraEnv, env, now: nextRunDate(dir, 'red') });
+  const result = await runPlaywright({ cwd, profile, environment: selectedName, spec, outDir: dir, label: 'red', extraEnv, env, now: nextRunDate(dir, 'red'), skipSetup });
   const runProblem = playwrightProblem(result);
   if (runProblem) return inconclusive(runProblem, result.logFile, result.dashboardFile);
   let report;
@@ -102,9 +122,9 @@ async function runUnlocked({ cwd = process.cwd(), spec, environment, replaceRed 
     return inconclusive('Could not snapshot the test code', result.logFile, result.dashboardFile);
   }
   if (snapshot.tree !== initialSnapshot.tree) return inconclusive('Test code changed during the run', result.logFile, result.dashboardFile);
-  const classified = classifyReport(report, { cwd, specFile: spec, requirements: brief.requirements });
+  const classified = classifyReport(report, { cwd, specFile: spec, requirements: brief.requirements, testDataOnly: selectedEnvironment.testDataOnly, secrets });
   const reportProblem = playwrightProblem(result, report, classified, { allowNonZero: true });
-  if (reportProblem) return inconclusive(reportProblem, result.logFile, result.dashboardFile);
+  if (reportProblem) return { ...inconclusive(reportProblem, result.logFile, result.dashboardFile), kind: classified.kind, failure: classified.failure };
   const source = readFileSync(resolve(cwd, spec), 'utf8');
   const steps = expectedSteps(source);
   const gaps = new Map(testCalls(source).filter((call) => call.gapReason).map((call) => [call.title, call.gapReason]));
@@ -118,20 +138,27 @@ async function runUnlocked({ cwd = process.cwd(), spec, environment, replaceRed 
   const summary = summarise({ tests, requirements: brief.requirements, kind: brief.kind, confirmations });
   const replacedProvedRed = (previous?.requirements || []).filter((item) => item.outcome === 'proved-red').filter((item) => summary.requirements.find((current) => current.id === item.id)?.outcome !== 'proved-red');
   if (replacedProvedRed.length && !replaceRed) return inconclusive(`This run would replace proved red requirements (${replacedProvedRed.map((item) => item.id).join(', ')}); rerun with --replace-red`, result.logFile, result.dashboardFile);
+  const commit = commitOf(cwd);
+  const uncommitted = splitUncommitted(uncommittedFiles({ cwd, tree: snapshot.tree, commit, profile, specFile: spec }), report, { cwd, specFile: spec });
   updateSnapshotRef({ cwd, snapshot });
+  const sourceLines = source.split(/\r?\n/);
+  const safeTests = tests.map((fact) => safeFact(fact, selectedEnvironment.testDataOnly, secrets, sourceLines));
   const red = {
     environment: selectedName,
     effectiveBaseUrl: probe.effectiveBaseUrl,
     date: new Date().toISOString(),
-    commit: commitOf(cwd),
-    build: selectedEnvironment.startedByPlaywright ? commitOf(cwd) || 'unknown' : 'unknown',
+    commit,
+    build: selectedEnvironment.startedByPlaywright ? commit || 'unknown' : 'unknown',
     snapshot: snapshot.tree,
+    ...uncommitted,
+    appSnapshot,
     runs: runNumber,
+    skippedSetup: skipSetup,
     ...(overBudget || previous?.red?.overBudget ? { overBudget: true } : {}),
     reportFile: result.reportFile,
     logFile: result.logFile,
     dashboard: result.dashboardFile,
-    tests: tests.map((fact) => safeFact(fact, selectedEnvironment.testDataOnly, secrets)),
+    tests: safeTests,
     expectedSteps: replaceRed ? steps : previous?.red?.expectedSteps || steps,
   };
   const evidence = {
@@ -152,12 +179,16 @@ async function runUnlocked({ cwd = process.cwd(), spec, environment, replaceRed 
     verdict: summary.verdict,
     counts: summary.counts,
     requirements: summary.requirements,
-    tests: tests.map((fact) => safeFact(fact, selectedEnvironment.testDataOnly, secrets)),
+    tests: safeTests,
+    simulated: tests.flatMap((fact) => (fact.simulated || []).map((description) => ({ test: fact.title, requirement: fact.requirement, description }))),
+    ...uncommitted,
+    causesMissing: causesMissing(red),
     expectedStepsChanged: expectedStepChanges(previous?.red?.expectedSteps || [], steps),
     logFile: result.logFile,
     dashboard: result.dashboardFile,
     evidenceFile,
     runs: runNumber,
+    skippedSetup: skipSetup,
   };
 }
 
@@ -174,9 +205,11 @@ export async function main(argv = process.argv.slice(2)) {
     const parsed = argsOf(argv);
     const result = await run(parsed);
     process.stdout.write(`${JSON.stringify(result)}\n`);
+    recordStage('red', { ...result, specFile: parsed.spec.replaceAll('\\', '/') });
     if (result.problem) process.exitCode = 1;
   } catch (error) {
     process.stdout.write(`${JSON.stringify(inconclusive(error.message))}\n`);
+    recordStage('red', { problem: error.message });
     process.exitCode = 1;
   }
 }

@@ -156,6 +156,13 @@ function annotation(source, args, type) {
   return null;
 }
 
+export function simulatedAnnotations(source) {
+  return [...maskCode(source).matchAll(/\{[^{}]*\}/g)]
+    .map((match) => ({ index: match.index, text: source.slice(match.index, match.index + match[0].length) }))
+    .filter(({ text }) => /\btype\s*:\s*(['"`])simulated\1/.test(text))
+    .map(({ index, text }) => ({ index, described: /\bdescription\b(?!\s*:\s*(['"`])\s*\1)/.test(text) }));
+}
+
 function bodyRange(source, args) {
   const candidate = args.at(-1);
   if (!candidate) return null;
@@ -187,6 +194,7 @@ export function testCalls(source) {
       line: lineOf(source, start),
       requirement: annotation(source, args, 'requirement'),
       gapReason: annotation(source, args, 'gap'),
+      simulated: simulatedAnnotations(source.slice(start, end)).length > 0,
       body: range ? source.slice(range.start, range.end) : '',
       bodyIsEmpty: isEmptyBody(source, range),
     };

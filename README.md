@@ -85,6 +85,29 @@ node "<plugin root>/scripts/headless.mjs" --slack-file post.txt
 
 It starts a non-interactive session that cannot commit, push or move the checkout. Questions it would have asked become recorded assumptions or gaps.
 
+The run needs a profile and cannot ask for one, so for cloud use commit it as `.scenario-test/profile.json`. Without a valid profile the command exits 4 before it starts a paid session.
+
+The last line of the output is the path of `result.json`, and the exit code says what happened. Both come from what the scripts recorded, not from the agent's closing message:
+
+| Exit | `status` | Meaning |
+| --- | --- | --- |
+| 0 | `complete` | The verdict is `red-first`, `defect-found` or `holds`, with no open question |
+| 1 | `error` | The session crashed, ended without a verdict, or `result.json` could not be written |
+| 2 | none | Wrong arguments; nothing ran and there is no `result.json` |
+| 3 | `needs-person` | A requirement is not proved, a question is open, the repair budget is spent, or verification failed or needs acceptance |
+| 4 | `blocked` | The profile, environment, login or another setup step failed, or a script could not finish its run |
+
+`result.json` holds `status`, `verdict`, `stage` (where it was decided), `failure`, `specFile`, `requirements` with their outcomes, `assumptions`, `questions`, `openConfirmations` (each unconfirmed red test with what a person needs to judge it and one command per answer) and `next`, one sentence saying what to do. The records it was built from are beside it in `stages.jsonl`. Both are in the `headless` folder under `~/.scenario-test`, or under `SCENARIO_TEST_HOME` when that is set.
+
+If the red run happened in a container that will be deleted, export its evidence first and import it in another clone of the same repository:
+
+```sh
+node "<plugin root>/scripts/evidence.mjs" export --spec <spec-path> --out <dir>
+node "<plugin root>/scripts/evidence.mjs" import <dir>
+```
+
+There you can confirm a red test, write a likely cause and verify the fix without repeating the red run. The other clone needs the same profile. Import refuses a folder that does not check out, and a spec that already has a red run in that clone unless you add `--replace`. If the red commit is not in that clone, name the fix with `--fix <commit>`; otherwise the cause check says `red commit not available`.
+
 ## How it works
 
 <p align="center">
@@ -129,6 +152,7 @@ Each run writes a dashboard with one card per test: the requirement, its outcome
 - Raw Playwright output may hold logged data, so the scripts keep it in the local evidence folder and give the model only outcomes, step titles and file paths. Failure messages and page snapshots reach the model only for an environment the profile marks as test data only.
 - Credentials pasted into a Jira ticket are masked on the token route. Text pasted into the chat is not, so the agent flags any credential it sees and advises rotating it.
 - Every run records video and keeps any failure screenshots, and they show whatever the app showed. Dashboard text is masked for known credential values, images and video are not. Watch the dashboard before sharing it outside the team.
+- An exported evidence folder holds the requirements, the evidence, the last probe records and a git bundle of the red snapshot. Raw logs, reports, videos, page snapshots and the dashboard stay out. The bundle contains the repository's test code, so share the folder only with people who may read the repository.
 - The plugin writes requirements and file names in its own words and copies no customer names, e-mails or order numbers from the source.
 
 ## Requirements

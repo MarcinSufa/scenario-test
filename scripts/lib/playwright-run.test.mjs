@@ -291,3 +291,145 @@ test('a failed login project leaves no test of the spec with a passed or failed 
   const specResults = specs.flatMap((spec) => spec.tests.filter((item) => item.projectName === 'main').flatMap((item) => item.results.map((result) => result.status)));
   assert.equal(specResults.some((status) => status === 'passed' || status === 'failed'), false);
 });
+
+test('skipSetup bypasses a failing optional seed while the login setup runs in a real Playwright report', async () => {
+  const optionalFx = copyFixture();
+  try {
+    const config = `import { defineConfig } from '@playwright/test';
+export default defineConfig({
+  testDir: './tests', reporter: 'list',
+  projects: [
+    { name: 'setup', testMatch: /login\\.setup\\.ts/ },
+    { name: 'seed', testMatch: /seed\\.setup\\.ts/, dependencies: ['setup'] },
+    { name: 'main', testMatch: /optional-main\\.spec\\.ts/, dependencies: ['seed'] },
+  ],
+});
+`;
+    writeFileSync(join(optionalFx.dir, 'playwright.config.ts'), config);
+    const markerEnv = 'OPTIONAL_SETUP_MARKERS';
+    const setupProfile = {
+      ...JSON.parse(readFileSync(join(optionalFx.dir, '.scenario-test', 'profile.json'), 'utf8')),
+      configFiles: ['playwright.config.ts'],
+      optionalSetup: { seed: { provides: 'fixture records', dataFile: 'tests/seed-data.json' } },
+    };
+    writeFileSync(join(optionalFx.dir, '.scenario-test', 'profile.json'), JSON.stringify(setupProfile));
+    writeFileSync(join(optionalFx.dir, 'tests', 'login.setup.ts'), `import { test } from '@playwright/test';\nimport { appendFileSync } from 'node:fs';\ntest('login setup', async () => appendFileSync(process.env.${markerEnv}, 'login\\n'));\n`);
+    writeFileSync(join(optionalFx.dir, 'tests', 'seed.setup.ts'), `import { test, expect } from '@playwright/test';\nimport { appendFileSync } from 'node:fs';\ntest('optional seed fails if run', async () => { appendFileSync(process.env.${markerEnv}, 'seed\\n'); expect('seed ran').toBe('seed skipped'); });\n`);
+    writeFileSync(join(optionalFx.dir, 'tests', 'optional-main.spec.ts'), `import { test, expect } from '@playwright/test';\ntest('self contained scenario passes', async () => expect(2 + 2).toBe(4));\n`);
+    const markerFile = join(optionalFx.dir, 'setup-markers.txt');
+    const outDir = join(optionalFx.dir, 'optional-artifacts');
+    mkdirSync(outDir, { recursive: true });
+    const result = await runPlaywright({
+      cwd: optionalFx.dir,
+      profile: setupProfile,
+      environment: 'local',
+      spec: 'tests/optional-main.spec.ts',
+      outDir,
+      label: 'optional-seed-skipped',
+      extraEnv: { [markerEnv]: markerFile },
+      skipSetup: ['seed'],
+      env: optionalFx.env,
+    });
+    assert.equal(result.problem, null);
+    assert.equal(result.exitCode, 0);
+    const report = JSON.parse(readFileSync(result.reportFile, 'utf8'));
+    const specs = allTests(report);
+    assert.ok(specs.some((spec) => spec.tests.some((item) => item.projectName === 'setup')));
+    assert.ok(specs.some((spec) => spec.tests.some((item) => item.projectName === 'main')));
+    assert.equal(specs.some((spec) => spec.tests.some((item) => item.projectName === 'seed')), false);
+    const setupResults = specs.flatMap((spec) => spec.tests.filter((item) => item.projectName === 'setup').flatMap((item) => item.results));
+    assert.ok(setupResults.length > 0);
+    assert.equal(setupResults.some((result) => (result.attachments || []).some((attachment) => attachment.name === 'video')), false);
+    assert.equal(readFileSync(markerFile, 'utf8'), 'login\n');
+  } finally {
+    optionalFx.cleanup();
+  }
+});
+
+test('skipSetup recursively replaces a dependency with its own prerequisites and has no duplicates', async () => {
+  const optionalFx = copyFixture();
+  try {
+    writeFileSync(join(optionalFx.dir, 'playwright.config.ts'), `import { defineConfig } from '@playwright/test';\nexport default defineConfig({ testDir: './tests', projects: [\n  { name: 'setup', testMatch: /login\\.setup\\.ts/ },\n  { name: 'seed', testMatch: /seed\\.setup\\.ts/, dependencies: ['setup'] },\n  { name: 'catalog', testMatch: /catalog\\.setup\\.ts/, dependencies: ['setup'] },\n  { name: 'main', testMatch: /optional-main\\.spec\\.ts/, dependencies: ['seed', 'catalog'] },\n] });\n`);
+    const setupProfile = { ...JSON.parse(readFileSync(join(optionalFx.dir, '.scenario-test', 'profile.json'), 'utf8')), configFiles: ['playwright.config.ts'] };
+    for (const [file, name] of [['login.setup.ts', 'setup'], ['seed.setup.ts', 'seed'], ['catalog.setup.ts', 'catalog']]) writeFileSync(join(optionalFx.dir, 'tests', file), `import { test } from '@playwright/test';\ntest('${name}', async () => {});\n`);
+    writeFileSync(join(optionalFx.dir, 'tests', 'optional-main.spec.ts'), `import { test } from '@playwright/test';\ntest('main', async () => {});\n`);
+    const outDir = join(optionalFx.dir, 'optional-artifacts');
+    mkdirSync(outDir, { recursive: true });
+    const result = await runPlaywright({ cwd: optionalFx.dir, profile: setupProfile, environment: 'local', spec: 'tests/optional-main.spec.ts', outDir, label: 'optional-recursive', skipSetup: ['seed'], env: optionalFx.env });
+    assert.equal(result.problem, null);
+    assert.equal(result.exitCode, 0);
+    const projects = [...new Set(allTests(JSON.parse(readFileSync(result.reportFile, 'utf8'))).flatMap((spec) => spec.tests.map((item) => item.projectName)))];
+    assert.deepEqual(projects.sort(), ['catalog', 'main', 'setup']);
+  } finally {
+    optionalFx.cleanup();
+  }
+});
+
+test('a setup project that still runs keeps its dependency even when that dependency is skipped', async () => {
+  const optionalFx = copyFixture();
+  try {
+    writeFileSync(join(optionalFx.dir, 'playwright.config.ts'), `import { defineConfig } from '@playwright/test';\nexport default defineConfig({ testDir: './tests', projects: [
+  { name: 'setup', testMatch: /login\\.setup\\.ts/ },
+  { name: 'seed', testMatch: /seed\\.setup\\.ts/, dependencies: ['setup'] },
+  { name: 'middle', testMatch: /middle\\.setup\\.ts/, dependencies: ['seed'] },
+  { name: 'main', testMatch: /optional-main\\.spec\\.ts/, dependencies: ['middle'] },
+] });\n`);
+    const setupProfile = { ...JSON.parse(readFileSync(join(optionalFx.dir, '.scenario-test', 'profile.json'), 'utf8')), configFiles: ['playwright.config.ts'] };
+    for (const [file, name] of [['login.setup.ts', 'setup'], ['seed.setup.ts', 'seed'], ['middle.setup.ts', 'middle']]) writeFileSync(join(optionalFx.dir, 'tests', file), `import { test } from '@playwright/test';\ntest('${name}', async () => {});\n`);
+    writeFileSync(join(optionalFx.dir, 'tests', 'optional-main.spec.ts'), `import { test } from '@playwright/test';\ntest('main', async () => {});\n`);
+    const outDir = join(optionalFx.dir, 'optional-artifacts');
+    mkdirSync(outDir, { recursive: true });
+    const result = await runPlaywright({ cwd: optionalFx.dir, profile: setupProfile, environment: 'local', spec: 'tests/optional-main.spec.ts', outDir, label: 'optional-retained-dependency', skipSetup: ['seed'], env: optionalFx.env });
+    assert.equal(result.problem, null);
+    const projects = allTests(JSON.parse(readFileSync(result.reportFile, 'utf8'))).flatMap((spec) => spec.tests.filter((item) => item.results.length).map((item) => item.projectName));
+    assert.ok(projects.includes('seed'));
+    assert.ok(projects.includes('setup'));
+    assert.ok(projects.includes('middle'));
+  } finally {
+    optionalFx.cleanup();
+  }
+});
+
+test('a skipSetup name absent from the config changes nothing', async () => {
+  const optionalFx = copyFixture();
+  try {
+    writeFileSync(join(optionalFx.dir, 'playwright.config.ts'), `import { defineConfig } from '@playwright/test';\nexport default defineConfig({ testDir: './tests', projects: [
+  { name: 'setup', testMatch: /login\\.setup\\.ts/ },
+  { name: 'seed', testMatch: /seed\\.setup\\.ts/, dependencies: ['setup'] },
+  { name: 'main', testMatch: /optional-main\\.spec\\.ts/, dependencies: ['seed'] },
+] });\n`);
+    const setupProfile = { ...JSON.parse(readFileSync(join(optionalFx.dir, '.scenario-test', 'profile.json'), 'utf8')), configFiles: ['playwright.config.ts'] };
+    for (const [file, name] of [['login.setup.ts', 'setup'], ['seed.setup.ts', 'seed']]) writeFileSync(join(optionalFx.dir, 'tests', file), `import { test } from '@playwright/test';\ntest('${name}', async () => {});\n`);
+    writeFileSync(join(optionalFx.dir, 'tests', 'optional-main.spec.ts'), `import { test } from '@playwright/test';\ntest('main', async () => {});\n`);
+    const outDir = join(optionalFx.dir, 'optional-artifacts');
+    mkdirSync(outDir, { recursive: true });
+    const result = await runPlaywright({ cwd: optionalFx.dir, profile: setupProfile, environment: 'local', spec: 'tests/optional-main.spec.ts', outDir, label: 'optional-unknown-skip', skipSetup: ['not-in-config'], env: optionalFx.env });
+    assert.equal(result.problem, null);
+    const projects = allTests(JSON.parse(readFileSync(result.reportFile, 'utf8'))).flatMap((spec) => spec.tests.filter((item) => item.results.length).map((item) => item.projectName));
+    assert.deepEqual([...new Set(projects)].sort(), ['main', 'seed', 'setup']);
+  } finally {
+    optionalFx.cleanup();
+  }
+});
+
+test('a setup project has no video when it runs after its last dependency is removed', async () => {
+  const optionalFx = copyFixture();
+  try {
+    writeFileSync(join(optionalFx.dir, 'playwright.config.ts'), `import { defineConfig } from '@playwright/test';\nexport default defineConfig({ testDir: './tests', projects: [
+  { name: 'setup', testMatch: /login\\.setup\\.ts/ },
+  { name: 'main', testMatch: /optional-main\\.spec\\.ts/, dependencies: ['setup'] },
+] });\n`);
+    const setupProfile = { ...JSON.parse(readFileSync(join(optionalFx.dir, '.scenario-test', 'profile.json'), 'utf8')), configFiles: ['playwright.config.ts'], runCommand: 'npx playwright test {spec}' };
+    writeFileSync(join(optionalFx.dir, 'tests', 'login.setup.ts'), `import { test } from '@playwright/test';\ntest('login setup', async () => {});\n`);
+    writeFileSync(join(optionalFx.dir, 'tests', 'optional-main.spec.ts'), `import { test } from '@playwright/test';\ntest('main', async () => {});\n`);
+    const outDir = join(optionalFx.dir, 'optional-artifacts');
+    mkdirSync(outDir, { recursive: true });
+    const result = await runPlaywright({ cwd: optionalFx.dir, profile: setupProfile, environment: 'local', spec: 'tests/login.setup.ts', outDir, label: 'optional-unreferenced-setup', skipSetup: ['setup'], env: optionalFx.env });
+    assert.equal(result.problem, null);
+    const setupResults = allTests(JSON.parse(readFileSync(result.reportFile, 'utf8'))).flatMap((spec) => spec.tests.filter((item) => item.projectName === 'setup').flatMap((item) => item.results));
+    assert.ok(setupResults.length > 0);
+    assert.equal(setupResults.some((result) => (result.attachments || []).some((attachment) => attachment.name === 'video')), false);
+  } finally {
+    optionalFx.cleanup();
+  }
+});

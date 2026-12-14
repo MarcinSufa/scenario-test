@@ -65,13 +65,31 @@ test('a nonzero probe exit removes its raw page result', async () => {
   const result = await probe({ cwd: fx.dir, profile: { ...profile, runCommand: command }, environment: 'local', route: 'cart', env: fx.env });
   assert.equal(result.ok, false);
   assert.equal(result.kind, 'inconclusive');
+  assert.equal(result.failure, null);
   assert.equal(existsSync(join(dirname(result.logFile), `${basename(result.logFile, '.log')}.json`)), false);
 });
 
 test('a failed login project is a dependency problem', async () => {
-  const result = await probe({ cwd: fx.dir, profile, environment: 'local', extraEnv: { FIXTURE_LOGIN: 'fail' }, env: fx.env });
+  const result = await probe({ cwd: fx.dir, profile, environment: 'local', extraEnv: { FIXTURE_LOGIN: 'fail', FIXTURE_USER: 'fixture-user-value' }, env: fx.env });
   assert.equal(result.ok, false);
   assert.equal(result.kind, 'dependency-failed');
+  assert.equal(result.failure.project, 'setup');
+  assert.equal(result.failure.file, 'tests/auth.setup.ts');
+  assert.equal(result.failure.title, 'authenticate');
+  assert.equal(result.failure.status, 'failed');
+  assert.match(result.failure.location, /^tests\/auth\.setup\.ts:\d+$/);
+  assert.equal(result.failure.message, 'Error: fixture login failed for [masked]');
+  assert.doesNotMatch(JSON.stringify(result), /fixture-user-value/);
+});
+
+test('a timing out login project is reported as a dependency failure', async () => {
+  const result = await probe({ cwd: fx.dir, profile, environment: 'local', extraEnv: { FIXTURE_LOGIN: 'timeout' }, env: fx.env });
+  assert.equal(result.ok, false);
+  assert.equal(result.kind, 'dependency-failed');
+  assert.equal(result.failure.project, 'setup');
+  assert.equal(result.failure.title, 'authenticate');
+  assert.equal(result.failure.status, 'timedOut');
+  assert.match(result.failure.message, /timeout/i);
 });
 
 test('the probe spec is gone afterwards, also when the run fails', async () => {

@@ -23,3 +23,11 @@ test('masking structured data keeps it valid JSON and leaves media links alone',
   assert.deepEqual(masked.videoHrefs, ['media/t1/video-1.webm']);
   assert.equal(masked.line, 4);
 });
+
+test('a value glued to an already masked one is masked, and source code after it is kept', () => {
+  for (const tail of ['")superSecretValue', '`)superSecretValue']) {
+    assert.doesNotMatch(maskCredentials(`token=KNOWNSECRET${tail}`, { key: 'KNOWNSECRET' }).text, /superSecretValue/, tail);
+  }
+  const code = (token) => `expect(page.getByText('token: ${token}')).toHaveText('password: ${token}', { timeout: 5 });`;
+  assert.equal(maskCredentials(code('KNOWNSECRET'), { key: 'KNOWNSECRET' }).text, code('[masked]'));
+});

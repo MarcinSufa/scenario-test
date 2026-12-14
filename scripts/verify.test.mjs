@@ -99,13 +99,22 @@ test('without a red run there is nothing to verify', () => {
   assert.equal(output(result).result, 'inconclusive');
 });
 
-test('an inconclusive verification names the test that could not start', async () => {
+test('a verification setup failure names the dependency and its masked failure', async () => {
   await prepareRed();
-  const result = cli(verifyScript, ['--spec', 'tests/demo-2-clean.spec.ts'], { FIXTURE_LOGIN: 'fail' });
+  const result = cli(verifyScript, ['--spec', 'tests/demo-2-clean.spec.ts'], { FIXTURE_LOGIN: 'fail', FIXTURE_USER: 'fixture-user-value' });
   assert.equal(result.status, 1, result.stderr);
   const summary = output(result);
   assert.equal(summary.result, 'inconclusive');
-  assert.match(summary.problem, /Playwright exited with code 1/);
+  assert.equal(summary.kind, 'dependency-failed');
+  assert.equal(summary.failure.project, 'setup');
+  assert.equal(summary.failure.file, 'tests/auth.setup.ts');
+  assert.equal(summary.failure.title, 'authenticate');
+  assert.equal(summary.failure.status, 'failed');
+  assert.equal(summary.failure.message, 'Error: fixture login failed for [masked]');
+  assert.match(summary.problem, /Setup project "setup" failed at "authenticate"/);
+  assert.ok(summary.logFile);
+  assert.ok(summary.dashboard);
+  assert.doesNotMatch(`${result.stdout}${result.stderr}`, /fixture-user-value/);
 });
 
 test('verification is inconclusive when test code changes while Playwright is running', async (t) => {

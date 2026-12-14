@@ -95,6 +95,37 @@ test('a spent repair budget is reported before any environment problem', async (
   }
 });
 
+test('three setup failures do not spend the repair budget recorded on the next spec run', async () => {
+  prepare();
+  await probe({ cwd: fx.dir, profile, environment: 'local', env: fx.env });
+  const setupReport = {
+    config: { rootDir: join(fx.dir, 'tests'), projects: [{ name: 'setup' }, { name: 'main' }] },
+    suites: [{ specs: [
+      { title: 'authenticate', file: 'auth.setup.ts', tests: [{ projectName: 'setup', results: [{ status: 'failed' }] }] },
+      { title: 'R1 total after removing a line', file: 'demo-1-cart-total.spec.ts', tests: [{ projectName: 'main', results: [] }] },
+    ] }] };
+  for (const stamp of ['20200101T000000Z', '20200101T000100Z', '20200101T000200Z']) {
+    writeFileSync(join(evidencePath, `red-${stamp}.log`), 'setup failed\n');
+    writeFileSync(join(evidencePath, `red-${stamp}.report.json`), JSON.stringify(setupReport));
+  }
+  const summary = output(cli());
+  assert.equal(summary.problem, null);
+  assert.equal(summary.runs, 1);
+  assert.equal(JSON.parse(readFileSync(join(evidencePath, 'evidence.json'), 'utf8')).red.runs, 1);
+});
+
+test('a report without a loaded spec still counts toward the repair budget', async () => {
+  prepare();
+  await probe({ cwd: fx.dir, profile, environment: 'local', env: fx.env });
+  for (const stamp of ['20200101T000000Z', '20200101T000100Z', '20200101T000200Z']) {
+    writeFileSync(join(evidencePath, `red-${stamp}.log`), 'spec could not load\n');
+    writeFileSync(join(evidencePath, `red-${stamp}.report.json`), JSON.stringify({ errors: [{ message: 'Syntax error' }], suites: [] }));
+  }
+  const result = cli();
+  assert.equal(result.status, 1);
+  assert.match(output(result).problem, /repair budget/i);
+});
+
 test('a probe that saw another address than the profile says stops the run', () => {
   prepare();
   const path = join(fx.home, 'evidence', repoSlug(fx.dir), '_probe', 'last-local.json');
@@ -122,6 +153,48 @@ test('the red run is classified, recorded and summarised', async () => {
   assert.equal(evidence.red.runs, 1);
   assert.equal(evidence.red.tests.length, 7);
   assert.equal(evidence.red.expectedSteps.length, 6);
+});
+
+test('a spec assertion is attached to its failed fact with its source line and credentials masked', async () => {
+  const { copyFixture } = await import('./__fixtures__/copy-fixture.mjs');
+  const { evidenceDir: getEvidenceDir } = await import('./lib/context.mjs');
+  const { probe: runProbe } = await import('./probe.mjs');
+  const { run: runSpec } = await import('./run.mjs');
+  const fx = copyFixture();
+  const spec = 'tests/assertion-source.spec.ts';
+  const token = 'ghp_' + 'a'.repeat(36);
+  const sourceLine = `  expect(1, 'token: ${token}').toBe(2);`;
+  const source = `import { expect, test } from '@playwright/test';\ntest('R1 fails in the spec', { annotation: { type: 'requirement', description: 'R1' } }, async () => {\n${sourceLine}\n});\n`;
+  const dir = getEvidenceDir(fx.dir, 'assertion-source', fx.env);
+  try {
+    writeFileSync(join(fx.dir, spec), source);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'requirements.json'), JSON.stringify({ reference: 'R1', kind: 'bug', specFile: spec, requirements: [{ id: 'R1', text: 'one is two' }] }));
+    const profile = JSON.parse(readFileSync(join(fx.dir, '.scenario-test', 'profile.json'), 'utf8'));
+    await runProbe({ cwd: fx.dir, profile, environment: 'local', env: fx.env });
+    const result = await runSpec({ cwd: fx.dir, spec, env: fx.env });
+    assert.equal(result.problem, null, result.problem);
+    const fact = result.tests.find((item) => item.title === 'R1 fails in the spec');
+    assert.deepEqual(fact.assertion, { line: 3, text: "expect(1, 'token: [masked]').toBe(2);" });
+    const saved = JSON.parse(readFileSync(join(dir, 'evidence.json'), 'utf8')).red.tests.find((item) => item.title === fact.title);
+    assert.deepEqual(saved.assertion, fact.assertion);
+    assert.doesNotMatch(JSON.stringify({ result, saved }), new RegExp(token));
+    assert.match(fact.message, /token: \[masked\]/);
+
+    const helperSpec = 'tests/helper-assertion.spec.ts';
+    const helper = 'tests/assertion-helper.ts';
+    const helperLine = '  expect(1).toBe(2);';
+    writeFileSync(join(fx.dir, helper), `import { expect } from '@playwright/test';\nexport function failFromHelper() {\n${helperLine}\n}\n`);
+    writeFileSync(join(fx.dir, helperSpec), `import { test } from '@playwright/test';\nimport { failFromHelper } from './assertion-helper';\ntest('R1 fails in a helper', { annotation: { type: 'requirement', description: 'R1' } }, async () => {\n  await test.step('expected: helper result is wrong', async () => failFromHelper());\n});\n`);
+    const helperDir = getEvidenceDir(fx.dir, 'helper-assertion', fx.env);
+    mkdirSync(helperDir, { recursive: true });
+    writeFileSync(join(helperDir, 'requirements.json'), JSON.stringify({ reference: 'R1', kind: 'bug', specFile: helperSpec, requirements: [{ id: 'R1', text: 'one is two' }] }));
+    const helperResult = await runSpec({ cwd: fx.dir, spec: helperSpec, env: fx.env });
+    assert.equal(helperResult.problem, null, helperResult.problem);
+    assert.equal(Object.hasOwn(helperResult.tests.find((item) => item.title === 'R1 fails in a helper'), 'assertion'), false);
+  } finally {
+    fx.cleanup();
+  }
 });
 
 test('nothing a test printed reaches the output', async () => {
@@ -179,6 +252,35 @@ test('a confirmation moves the requirement and is refused for a test that is not
   assert.equal(unknown.status, 1);
   assert.match(`${unknown.stdout}${unknown.stderr}`, /R1 total after removing a line/);
   assert.ok(existsSync(first.evidenceFile));
+});
+
+test('a confirmation is refused inside a headless run and leaves the evidence as it was', async () => {
+  prepare();
+  await probe({ cwd: fx.dir, profile, environment: 'local', env: fx.env });
+  const { evidenceFile } = output(cli());
+  const before = readFileSync(evidenceFile, 'utf8');
+  const runDir = mkdtempSync(join(tmpdir(), 'headless run '));
+  try {
+    for (const answer of ['bug', 'test-wrong']) {
+      const refused = spawnSync(process.execPath, [fileURLToPath(new URL('./evidence.mjs', import.meta.url)), 'confirm', '--spec', 'tests/demo-1-cart-total.spec.ts', '--test', 'R2 quantity badge', '--answer', answer], { cwd: fx.dir, env: { ...fx.env, SCENARIO_TEST_RUN_DIR: runDir }, encoding: 'utf8' });
+      assert.equal(refused.status, 1, answer);
+      assert.match(refused.stderr, /person/i);
+      assert.equal(readFileSync(evidenceFile, 'utf8'), before);
+    }
+  } finally {
+    rmSync(runDir, { recursive: true, force: true });
+  }
+});
+
+test('credentials in a derived actual are masked in output and evidence', async () => {
+  prepare();
+  const derived = requirements.requirements.map((item) => item.id === 'R1' ? { ...item, actualSource: 'derived', actualReasoning: 'The seeded login password=hunter2secret leaves 10.' } : item);
+  writeFileSync(join(evidencePath, 'requirements.json'), JSON.stringify({ ...requirements, requirements: derived }));
+  await probe({ cwd: fx.dir, profile, environment: 'local', env: fx.env });
+  const result = cli();
+  const summary = output(result);
+  assert.deepEqual(summary.tests.find((item) => item.requirement === 'R1').derivedActual, { value: '10', reasoning: 'The seeded login password=[masked] leaves 10.' });
+  assert.doesNotMatch(`${result.stdout}${readFileSync(summary.evidenceFile, 'utf8')}`, /hunter2secret/);
 });
 
 test('a same-title confirmation requires a project and lists the choices', async () => {
@@ -263,15 +365,23 @@ test('a changed assertion cannot overwrite saved red evidence without --replace-
   assert.deepEqual(output(replaced).expectedStepsChanged, ['R1 total after removing a line > expected: total is 5']);
 });
 
-test('an inconclusive run leaves the evidence as it was', async () => {
+test('a setup failure leaves red evidence unchanged and names the dependency', async () => {
   prepare();
   await probe({ cwd: fx.dir, profile: JSON.parse(readFileSync(join(fx.dir, '.scenario-test', 'profile.json'), 'utf8')), environment: 'local', env: fx.env });
   output(cli());
   const evidenceFile = join(evidencePath, 'evidence.json');
   const before = readFileSync(evidenceFile, 'utf8');
-  const failed = cli([], { FIXTURE_LOGIN: 'fail' });
+  const failed = cli([], { FIXTURE_LOGIN: 'fail', FIXTURE_USER: 'fixture-user-value' });
   assert.equal(failed.status, 1);
-  assert.match(output(failed).problem, /R1 total after removing a line/);
+  const summary = output(failed);
+  assert.equal(summary.kind, 'dependency-failed');
+  assert.equal(summary.failure.project, 'setup');
+  assert.equal(summary.failure.title, 'authenticate');
+  assert.equal(summary.failure.message, 'Error: fixture login failed for [masked]');
+  assert.match(summary.problem, /Setup project "setup" failed at "authenticate"/);
+  assert.ok(summary.logFile);
+  assert.ok(summary.dashboard);
+  assert.doesNotMatch(`${failed.stdout}${failed.stderr}`, /fixture-user-value/);
   assert.equal(readFileSync(evidenceFile, 'utf8'), before);
 });
 

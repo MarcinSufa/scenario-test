@@ -1,23 +1,32 @@
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { evidenceDir, loadProfile, specNameOf, withSpecLock } from './lib/context.mjs';
+import { causesMissing } from './lib/cause.mjs';
 import { confirmationStep, summarise } from './lib/classify.mjs';
+import { exportEvidence, importEvidence } from './lib/transfer.mjs';
 import { assertEvidenceSpec, prBlock, readEvidence, readRequirements, writeEvidence, writeRequirements } from './lib/evidence.mjs';
+import { recordStage } from './lib/outcome.mjs';
 
 function parseArgs(args) {
   const [action, ...rest] = args;
   const options = {};
   for (let index = 0; index < rest.length; index += 1) {
     const key = rest[index];
-    if (key === '--replace' && action === 'requirements') {
+    if (key === '--replace' && ['requirements', 'import'].includes(action)) {
       options.replace = true;
       continue;
     }
-    if (!['--spec', '--test', '--answer', '--project'].includes(key) || !rest[index + 1]) throw new Error(`Invalid argument: ${key}`);
+    if (action === 'import' && !options.from && !key.startsWith('--')) {
+      options.from = key;
+      continue;
+    }
+    if (action === 'import' || !['--spec', '--test', '--answer', '--project', '--out'].includes(key) || !rest[index + 1]) throw new Error(`Invalid argument: ${key}`);
     options[key.slice(2)] = rest[++index];
   }
-  if (!['requirements', 'confirm', 'block'].includes(action)) throw new Error('Usage: node scripts/evidence.mjs requirements|confirm|block --spec <path>');
-  if (!options.spec) throw new Error('Missing --spec');
+  if (!['requirements', 'confirm', 'block', 'export', 'import'].includes(action)) throw new Error('Usage: node scripts/evidence.mjs requirements|confirm|block|export --spec <path>, or import <dir> [--replace]');
+  if (action === 'import' && !options.from) throw new Error('Missing the folder to import');
+  if (action !== 'import' && !options.spec) throw new Error('Missing --spec');
+  if (action === 'export' && !options.out) throw new Error('Missing --out');
   return { action, options };
 }
 
@@ -26,6 +35,11 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     const { action, options } = parseArgs(argv);
     const cwd = process.cwd();
     const { profile } = loadProfile(cwd, env);
+    if (action === 'export' || action === 'import') {
+      const transfer = action === 'export' ? exportEvidence : importEvidence;
+      process.stdout.write(`${JSON.stringify(await transfer({ cwd, profile, env, ...options }))}\n`);
+      return;
+    }
     const dir = evidenceDir(cwd, specNameOf(options.spec, profile), env);
     assertEvidenceSpec(dir, options.spec);
     await withSpecLock(dir, options.spec, async () => {
@@ -34,7 +48,9 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
       for await (const chunk of process.stdin) chunks.push(chunk);
       const brief = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       brief.specFile = options.spec.replaceAll('\\', '/');
-      process.stdout.write(`${writeRequirements(dir, brief, { replace: options.replace })}\n`);
+      const requirementsFile = writeRequirements(dir, brief, { replace: options.replace, profile });
+      process.stdout.write(`${requirementsFile}\n`);
+      recordStage('requirements', { specFile: brief.specFile, requirementsFile }, env);
       return;
     }
     const evidence = readEvidence(dir);
@@ -44,6 +60,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
       process.stdout.write(`${prBlock(evidence)}\n`);
       return;
     }
+    if (env.SCENARIO_TEST_RUN_DIR) throw new Error('Only a person confirms a red, so a headless run cannot; leave it unconfirmed and it is listed in openConfirmations');
     if (!options.test || !['bug', 'test-wrong', 'unsure'].includes(options.answer)) throw new Error('Confirm requires --test <title>, --project <name> when ambiguous, and --answer bug|test-wrong|unsure');
     const matches = evidence.red.tests.filter((item) => item.title === options.test);
     const projects = [...new Set(matches.map((item) => item.project || 'default'))];
@@ -60,10 +77,13 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     evidence.counts = summary.counts;
     evidence.verdict = summary.verdict;
     const evidenceFile = writeEvidence(dir, evidence);
-    process.stdout.write(`${JSON.stringify({ requirements: evidence.requirements, counts: evidence.counts, verdict: evidence.verdict, evidenceFile })}\n`);
+    const result = { requirements: evidence.requirements, counts: evidence.counts, verdict: evidence.verdict, causesMissing: causesMissing(evidence.red), evidenceFile };
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+    recordStage('confirm', { ...result, specFile: options.spec.replaceAll('\\', '/') }, env);
     });
   } catch (error) {
     process.stderr.write(`${JSON.stringify({ problem: error.message })}\n`);
+    if (['requirements', 'confirm'].includes(argv[0])) recordStage(argv[0], { problem: error.message }, env);
     process.exitCode = 1;
   }
 }

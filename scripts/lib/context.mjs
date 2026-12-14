@@ -66,7 +66,30 @@ export function validateProfile(value) {
       problems.push(`${field} must name an environment`);
     }
   }
+  if (value.optionalSetup !== undefined) problems.push(...optionalSetupProblems(value));
   return problems;
+}
+
+function optionalSetupProblems({ optionalSetup, configFiles }) {
+  if (!optionalSetup || typeof optionalSetup !== 'object' || Array.isArray(optionalSetup)) return ['optionalSetup must be an object'];
+  const problems = [];
+  for (const [name, entry] of Object.entries(optionalSetup)) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      problems.push(`optionalSetup ${name} must be an object`);
+      continue;
+    }
+    if (typeof entry.provides !== 'string' || !entry.provides) problems.push(`optionalSetup ${name} provides must be a non-empty string`);
+    if (entry.dataFile !== undefined && (typeof entry.dataFile !== 'string' || !entry.dataFile)) problems.push(`optionalSetup ${name} dataFile must be a non-empty string`);
+  }
+  if (Object.keys(optionalSetup).length && !configFiles?.[0]) problems.push('optionalSetup needs a Playwright config in configFiles');
+  return problems;
+}
+
+export function skippedSetup(profile, needed = []) {
+  const known = Object.keys(profile.optionalSetup ?? {});
+  const unknown = needed.find((name) => !known.includes(name));
+  if (unknown !== undefined) throw new Error(`Unknown optional setup ${unknown}. Known: ${known.join(', ') || 'none'}`);
+  return known.filter((name) => !needed.includes(name));
 }
 
 function profileAt(path) {

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadProfile, requiredSecrets } from './lib/context.mjs';
-import { maskCode, stepsOf, testCalls } from './lib/spec-parse.mjs';
+import { maskCode, simulatedAnnotations, stepsOf, testCalls } from './lib/spec-parse.mjs';
 
 function lineOf(source, offset) {
   return source.slice(0, offset).split('\n').length;
@@ -29,7 +29,14 @@ export function checkSpec(source, { requirements = [], secrets = {} } = {}) {
     add(match[1], match.index, `test.${match[1]} is not allowed in a generated spec`);
   }
 
+  for (const { index, described } of simulatedAnnotations(source)) {
+    if (!described) add('simulated-description', index, 'A simulated annotation needs a description of what is patched and why');
+  }
+
   for (const call of calls) {
+    if (!call.simulated && /\b(?:page|context)\s*(?:\(\s*\)\s*)?\.\s*route\s*\(/.test(maskCode(call.body))) {
+      warnings.push({ rule: 'route-without-simulated', line: call.line, message: 'A test that patches a response needs a simulated annotation' });
+    }
     const gap = call.form === 'fixme' && Boolean(call.requirement) && Boolean(call.gapReason);
     const callOffset = offsetOfLine(source, call.line) + source.slice(offsetOfLine(source, call.line)).search(/\btest\b/);
     if (call.form === 'only' || call.form === 'skip') {
