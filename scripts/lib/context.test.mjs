@@ -153,6 +153,22 @@ test('optionalSetup validates its shape, entries, values, and generated-config r
   assert.deepEqual(validateProfile(profile), []);
 });
 
+test('dashboard is optional, and its name, logo and theme are each checked', () => {
+  const problemsOf = (dashboard) => validateProfile({ ...profile, dashboard });
+  for (const dashboard of [null, [], 'Acme QA']) assert.deepEqual(problemsOf(dashboard), ['dashboard must be an object']);
+  for (const brandName of ['', '   ', 7, null, 'x'.repeat(61)]) assert.match(problemsOf({ brandName }).join(), /^dashboard brandName [^,]*60/);
+  for (const logo of ['../logo.svg', '/logo.svg', 'C:/logo.svg', 'brand\\logo.svg', 'https://example.com/logo.svg', 'logo.gif', 'logo.svg.html', 'logo', '', 7, null]) {
+    assert.match(problemsOf({ logo }).join(), /^dashboard logo .*\.svg/, String(logo));
+  }
+  for (const themeCss of ['../theme.css', '/theme.css', 'brand/../../theme.css', 'theme.scss', 'theme.css.js', '', ['theme.css'], null]) {
+    assert.match(problemsOf({ themeCss }).join(), /^dashboard themeCss .*\.css/, String(themeCss));
+  }
+  assert.equal(problemsOf({ brandName: '', logo: '../a.svg', themeCss: 'a.txt' }).length, 3);
+  assert.deepEqual(problemsOf({}), []);
+  for (const extension of ['svg', 'png', 'jpg', 'jpeg', 'webp', 'SVG']) assert.deepEqual(problemsOf({ logo: `.scenario-test/logo.${extension}` }), []);
+  assert.deepEqual(problemsOf({ brandName: 'x'.repeat(60), logo: '.scenario-test/logo.svg', themeCss: '.scenario-test/theme.css' }), []);
+});
+
 test('skippedSetup preserves profile order and rejects unknown requested names', () => {
   assert.equal(typeof contextExports.skippedSetup, 'function');
   const selectedProfile = { ...profile, optionalSetup: { seed: { provides: 'records' }, catalog: { provides: 'catalog' } } };

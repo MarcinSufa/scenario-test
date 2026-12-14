@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
+import { BRAND_FILES } from './branding.mjs';
 
 export function homeDir(env = process.env) {
   return env.SCENARIO_TEST_HOME || join(homedir(), '.scenario-test');
@@ -74,6 +75,22 @@ export function validateProfile(value) {
     }
   }
   if (value.optionalSetup !== undefined) problems.push(...optionalSetupProblems(value));
+  if (value.dashboard !== undefined) problems.push(...dashboardProblems(value.dashboard));
+  return problems;
+}
+
+function dashboardProblems(dashboard) {
+  if (!dashboard || typeof dashboard !== 'object' || Array.isArray(dashboard)) return ['dashboard must be an object'];
+  const { brandName } = dashboard;
+  const problems = [];
+  if (brandName !== undefined && (typeof brandName !== 'string' || !brandName.trim() || brandName.length > 60)) problems.push('dashboard brandName must be a non-empty string of at most 60 characters');
+  for (const [field, extensions] of Object.entries(BRAND_FILES)) {
+    if (dashboard[field] === undefined) continue;
+    try {
+      if (extensions.includes(extname(assertSafeRelativePath(dashboard[field])).toLowerCase())) continue;
+    } catch {}
+    problems.push(`dashboard ${field} must be a relative path inside the repository ending in ${extensions.join(', ')}`);
+  }
   return problems;
 }
 

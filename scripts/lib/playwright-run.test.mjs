@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { copyFixture } from '../__fixtures__/copy-fixture.mjs';
+import { singleFile } from '../single-file.mjs';
+import { resolveBrand } from './branding.mjs';
 import { playwrightProblem, runPlaywright, specFilterPattern } from './playwright-run.mjs';
 
 const fx = copyFixture();
@@ -540,5 +544,168 @@ test('the Dark mode button switches the page, ?theme forces a mode, and html.js 
     assert.equal((await look())[1], false);
   } finally {
     await browser.close();
+  }
+});
+
+const LOGO = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><script>parent.hacked = true</script><rect width="40" height="20" fill="#7a1fa2"/></svg>';
+
+async function brandedRun(t, label, dashboard, files = {}) {
+  const warn = t.mock.method(console, 'warn', () => {});
+  for (const [name, content] of Object.entries(files)) writeFileSync(join(fx.dir, '.scenario-test', name), content);
+  const r = await runPlaywright({ cwd: fx.dir, profile: { ...profile, dashboard }, environment: 'local', spec: 'tests/demo-2-clean.spec.ts', outDir, label, env: fx.env });
+  assert.equal(r.problem, null);
+  return { file: r.dashboardFile, html: readFileSync(r.dashboardFile, 'utf8'), warnings: warn.mock.calls.map((call) => call.arguments.join(' ')) };
+}
+
+async function inBrowser(html, label, look) {
+  const { chromium } = await import('@playwright/test');
+  const file = join(outDir, `${label}.html`);
+  writeFileSync(file, html);
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ colorScheme: 'light' });
+    await page.goto(pathToFileURL(file).href);
+    return await look(page);
+  } finally {
+    await browser.close();
+  }
+}
+
+const NO_BRAND = /class="strip__brand"|id="scenario-test-theme"|Content-Security-Policy/;
+
+test('a profile with no dashboard field gives the default page and no warning', async (t) => {
+  const { html, warnings } = await brandedRun(t, 'no-brand', undefined);
+  assert.doesNotMatch(html, NO_BRAND);
+  assert.match(html, /<title>Test run: failed/);
+  assert.deepEqual(warnings, []);
+});
+
+test('brandName, logo and themeCss reach the page escaped, and the single file keeps them', async (t) => {
+  const { file, html, warnings } = await brandedRun(t, 'brand', { brandName: 'Acme "QA" <b>&', logo: '.scenario-test/logo.svg', themeCss: '.scenario-test/theme.css' }, {
+    'logo.svg': LOGO,
+    'theme.css': '\uFEFF:root{--link:rgb(1, 2, 3)}\n.x::after{content:"</STYLE><script>window.hacked = true</script></style >"}\n:root{--radius:13px}\n',
+  });
+  assert.deepEqual(warnings, []);
+  assert.match(html, /<title>Acme &quot;QA&quot; &lt;b&gt;&amp; - Test run: failed/);
+  const single = singleFile(dirname(file));
+  for (const [name, page] of [['page', html], ['single', single]]) {
+    assert.ok(page.includes(`<img class="strip__logo" src="data:image/svg+xml;base64,${Buffer.from(LOGO).toString('base64')}" alt="Acme &quot;QA&quot; &lt;b&gt;&amp;">`), name);
+    assert.ok(page.indexOf('<style id="scenario-test-theme">') > page.indexOf('</style>'), 'the theme comes after the default styles');
+    const seen = await inBrowser(page, `brand-${name}`, (tab) => tab.evaluate(async () => {
+      const logo = document.querySelector('.strip > .strip__brand:first-child img');
+      await logo.decode();
+      const root = getComputedStyle(document.documentElement);
+      return { width: logo.naturalWidth, name: document.querySelector('.strip__name').textContent, link: root.getPropertyValue('--link'), radius: getComputedStyle(document.querySelector('.count')).borderRadius, hacked: window.hacked, title: document.title.slice(0, 16) };
+    }));
+    assert.deepEqual(seen, { width: 40, name: 'Acme "QA" <b>&', link: 'rgb(1, 2, 3)', radius: '13px', hacked: undefined, title: 'Acme "QA" <b>& -' }, name);
+  }
+});
+
+test('a name alone or a logo alone is enough for the brand, and a raster logo keeps its own type', async (t) => {
+  const named = await brandedRun(t, 'name-only', { brandName: 'Acme QA' });
+  assert.match(named.html, /<div class="strip__brand"><span class="strip__name">Acme QA<\/span><\/div>/);
+  const pictured = await brandedRun(t, 'logo-only', { logo: '.scenario-test/logo.JPG' }, { 'logo.JPG': 'jpeg bytes' });
+  assert.match(pictured.html, /<div class="strip__brand"><img class="strip__logo" src="data:image\/jpeg;base64,[^"]+" alt="Logo"><\/div>/);
+  assert.match(pictured.html, /<title>Test run: /);
+});
+
+test('a missing logo or theme warns and leaves the default style, and the run goes on', async (t) => {
+  mkdirSync(join(fx.dir, '.scenario-test', 'folder.css'), { recursive: true });
+  const missing = await brandedRun(t, 'brand-missing', { logo: '.scenario-test/none.svg', themeCss: '.scenario-test/folder.css' });
+  assert.doesNotMatch(missing.html, NO_BRAND);
+  assert.equal(missing.warnings.length, 2);
+  assert.match(missing.warnings[0], /dashboard logo .*none\.svg.*default/);
+  assert.match(missing.warnings[1], /dashboard themeCss .*folder\.css.*default/);
+});
+
+test('a brand path that links out of the repository is not read', async (t) => {
+  const outside = mkdtempSync(join(tmpdir(), 'brand-outside-'));
+  try {
+    writeFileSync(join(outside, 'logo.svg'), '<svg>outside</svg>');
+    writeFileSync(join(outside, 'theme.css'), ':root{--link:red}');
+    symlinkSync(outside, join(fx.dir, '.scenario-test', 'linked'), 'junction');
+    const { html, warnings } = await brandedRun(t, 'brand-linked', { brandName: 'Acme QA', logo: '.scenario-test/linked/logo.svg', themeCss: '.scenario-test/linked/theme.css' });
+    assert.doesNotMatch(html, /class="strip__logo"|id="scenario-test-theme"/);
+    assert.match(html, /class="strip__name">Acme QA</);
+    assert.equal(warnings.filter((warning) => /outside the repository/.test(warning)).length, 2);
+  } finally {
+    rmSync(join(fx.dir, '.scenario-test', 'linked'), { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test('a logo that links to another kind of file is not read', (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  try {
+    symlinkSync(join(fx.dir, '.env.fixture'), join(fx.dir, '.scenario-test', 'env.svg'));
+  } catch (error) {
+    if (error.code === 'EPERM') return t.skip('this account may not create file links');
+    throw error;
+  }
+  assert.equal(resolveBrand(fx.dir, { logo: '.scenario-test/env.svg' }).logo, undefined);
+  assert.match(warn.mock.calls[0].arguments[0], /links to a file that is not \.svg/);
+});
+
+test('a theme that names an outside address warns, and the page never contacts it', async (t) => {
+  const asked = [];
+  const server = createServer((request, response) => { asked.push(request.url); response.end(); }).listen(0, '127.0.0.1');
+  await new Promise((ready) => server.once('listening', ready));
+  const host = `127.0.0.1:${server.address().port}`;
+  try {
+    const { file, warnings } = await brandedRun(t, 'brand-remote', { themeCss: '.scenario-test/remote.css' }, {
+      'remote.css': `@import "http://${host}/import.css";\n@font-face{font-family:Remote;src:url(http://${host}/font.woff2)}\nbody{font-family:Remote;background:\\75rl("http://${host}/escaped.png")}\n:root{--link:rgb(1, 2, 3)}\n`,
+    });
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /dashboard themeCss .*outside address/);
+    const link = await inBrowser(singleFile(dirname(file)), 'brand-remote', async (tab) => {
+      await tab.waitForTimeout(500);
+      return tab.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--link'));
+    });
+    assert.equal(link, 'rgb(1, 2, 3)', 'the rest of the theme still applies');
+    assert.deepEqual(asked, []);
+  } finally {
+    server.close();
+  }
+});
+
+test('with a theme the page still shows its own media from disk', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const spec = 'tests/brand-media.spec.ts';
+  writeFileSync(join(fx.dir, spec), `import { test } from '@playwright/test';\n\ntest('media', async ({ page }, testInfo) => {\n  await page.setContent('<h1>hi</h1>');\n  await testInfo.attach('screen', { body: await page.screenshot(), contentType: 'image/png' });\n});\n`);
+  writeFileSync(join(fx.dir, '.scenario-test', 'plain.css'), ':root{--link:teal}');
+  const r = await runPlaywright({ cwd: fx.dir, profile: { ...profile, dashboard: { themeCss: '.scenario-test/plain.css' } }, environment: 'local', spec, outDir, label: 'brand-media', env: fx.env });
+  assert.equal(r.problem, null);
+  const { chromium } = await import('@playwright/test');
+  const browser = await chromium.launch();
+  try {
+    writeFileSync(join(dirname(r.dashboardFile), 'report.html'), singleFile(dirname(r.dashboardFile)));
+    for (const name of ['index.html', 'report.html']) {
+      const page = await browser.newPage();
+      await page.goto(pathToFileURL(join(dirname(r.dashboardFile), name)).href);
+      const seen = await page.evaluate(async () => {
+        const video = document.querySelector('video');
+        const image = new Image();
+        image.src = document.querySelector('a[href*="image-1"], a[data-embedded-href*="image-1"]').href;
+        await image.decode();
+        video.src = video.dataset.src || video.src;
+        await new Promise((done, fail) => { video.onloadedmetadata = done; video.onerror = () => fail(new Error('the video was blocked')); video.load(); });
+        return image.naturalWidth > 0;
+      });
+      assert.equal(seen, true, name);
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test('the reporter writes its page without the plugin variables, and an unreadable brand only warns', () => {
+  const reporter = fileURLToPath(new URL('../../reporter/dashboard-reporter.ts', import.meta.url));
+  const dashboardDir = join(outDir, 'standalone');
+  const env = { ...fx.env, SCENARIO_TEST_DASHBOARD_DIR: dashboardDir, FIXTURE_BASE_URL: 'http://127.0.0.1:9/' };
+  for (const [brand, warning] of [[undefined, /^(?!.*dashboard logo)/s], ['{not json', /default style/], [JSON.stringify({ logo: join(fx.dir, 'gone.svg') }), /dashboard logo .*default/]]) {
+    const run = spawnSync(process.execPath, [fileURLToPath(new URL('../../node_modules/@playwright/test/cli.js', import.meta.url)), 'test', 'demo-2-clean', '--project=main', `--reporter=${reporter}`], { cwd: fx.dir, encoding: 'utf8', env: brand === undefined ? env : { ...env, SCENARIO_TEST_DASHBOARD_BRAND: brand } });
+    assert.equal(run.status, 1, run.stdout + run.stderr);
+    assert.match(run.stderr, warning);
+    assert.doesNotMatch(readFileSync(join(dashboardDir, 'index.html'), 'utf8'), NO_BRAND);
   }
 });

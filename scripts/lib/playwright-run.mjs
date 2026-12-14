@@ -2,6 +2,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveBrand } from './branding.mjs';
 import { environmentOf, assertSafeRelativePath, requiredSecrets } from './context.mjs';
 import { JIRA_ENV_NAMES } from './privacy.mjs';
 
@@ -104,6 +105,7 @@ export async function runPlaywright({ cwd, profile, environment, spec, outDir, l
     PLAYWRIGHT_JSON_OUTPUT_FILE: reportFile,
     PLAYWRIGHT_JSON_OUTPUT_NAME: reportFile,
     SCENARIO_TEST_DASHBOARD_DIR: dashboardDir,
+    SCENARIO_TEST_DASHBOARD_BRAND: JSON.stringify(resolveBrand(cwd, profile.dashboard)),
     SCENARIO_TEST_MASK_VALUES: JSON.stringify(Object.values(requiredSecrets(cwd, profile, env)).filter(Boolean)),
   };
   if (profile.baseUrlVar) childEnv[profile.baseUrlVar] = selectedEnvironment.baseUrl;

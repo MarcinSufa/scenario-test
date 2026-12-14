@@ -1,4 +1,5 @@
 import { bugReport, expectedAndReceived, expectedArithmetic, firstFailingCheck, firstFailingCheckpoint, firstFieldDifference, formatCents, stepBugReport, type Card, type Checkpoint, type StepCheck } from './evidence';
+import type { Brand } from '../scripts/lib/branding.mjs';
 import { maskCredentials } from '../scripts/lib/privacy.mjs';
 import { outline, type Range, type SourceOutline, type Token, type TokenKind } from './source';
 
@@ -7,6 +8,7 @@ export interface PageInput {
   startTime: Date;
   durationMs: number;
   status: string;
+  brand?: Brand;
 }
 
 type Group = 'failed' | 'inconclusive' | 'flaky' | 'passed' | 'skipped';
@@ -145,6 +147,13 @@ function unreachedSteps(card: Card): Unreached[] {
   });
 }
 
+function brandMark({ brandName, logo }: Brand): string {
+  if (!brandName && !logo) return '';
+  const image = logo ? `<img class="strip__logo" src="${esc(logo)}" alt="${esc(brandName ?? 'Logo')}">` : '';
+  const name = brandName ? `<span class="strip__name"${logo ? ' aria-hidden="true"' : ''}>${esc(brandName)}</span>` : '';
+  return `\n  <div class="strip__brand">${image}${name}</div>`;
+}
+
 function strip(input: PageInput, groups: Map<Group, Card[]>): string {
   const ctx = input.cards.map((c) => c.runContext);
   const none = !ctx.some(Boolean);
@@ -162,7 +171,7 @@ function strip(input: PageInput, groups: Map<Group, Card[]>): string {
     (g) => `<button type="button" class="count" data-filter="${g}" aria-pressed="false">${icon(g)}${WORD[g]} <b data-count="${g}">${groups.get(g)?.length ?? 0}</b></button>`,
   ).join('\n    ');
   const unusual = input.status !== 'passed' && input.status !== 'failed';
-  return `<header class="strip" role="banner">
+  return `<header class="strip" role="banner">${brandMark(input.brand ?? {})}
   <div class="strip__status${worst ? ` strip__status--${worst}` : ''}">${worst ? icon(worst, colour(worst)) : icon('skipped', 'c-skip')}<span>${worst ? `Run ${WORD[worst].toLowerCase()}` : 'No test ran'}</span></div>
   <div class="counts" role="group" aria-label="Show only one outcome (press again to show all)">
     ${counts}
@@ -903,19 +912,20 @@ export function renderPage(input: PageInput): string {
   const worst = GROUPS.find((g) => groups.get(g)?.length);
   const hasCartTests = input.cards.some((card) => card.checkpoints.length > 0);
   const { date, time } = localParts(input.startTime);
+  const { brandName, themeCss } = input.brand ?? {};
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${hasCartTests ? 'Cart test run' : 'Test run'}: ${worst ? WORD[worst].toLowerCase() : 'no test ran'} (${date} ${time})</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">${themeCss ? `\n${LOCAL_FILES_ONLY}` : ''}
+<title>${brandName ? `${esc(brandName)} - ` : ''}${hasCartTests ? 'Cart test run' : 'Test run'}: ${worst ? WORD[worst].toLowerCase() : 'no test ran'} (${date} ${time})</title>
 <style>
 ${CSS}
 ${EXTRA_CSS}
 </style>
 <script>
 ${MODE_SCRIPT}
-</script>
+</script>${themeCss ? `\n<style id="scenario-test-theme">\n${themeCss}\n</style>` : ''}
 </head>
 <body>
 <script>document.documentElement.classList.add('js')</script>
@@ -946,6 +956,9 @@ ${ordered.length ? `\n<script>\n${APP_SCRIPT}\n</script>` : ''}
 </html>
 `;
 }
+
+// A report is shared, so a team's CSS must not make it call another host.
+const LOCAL_FILES_ONLY = `<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob: 'unsafe-inline'">`;
 
 const EXTRA_CSS = String.raw`
 /* ===== Added for this harness: skipped scenarios, evidence notices, real images ===== */
@@ -978,7 +991,7 @@ const CSS = String.raw`
   color-scheme:light;
   --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
   --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
-  --video-bg:#2b2b2f; --video-ink:#e6e6ea;
+  --logo-bg:transparent; --video-bg:#2b2b2f; --video-ink:#e6e6ea;
   --radius:6px; --radius-sm:calc(var(--radius)*2/3);
   --strip:56px;
 }
@@ -993,6 +1006,7 @@ const CSS = String.raw`
   --link:#8fb2ff; --hover:#25272c; --fail-hover:#4a211d; --ph:#25272c; --code-bg:#1a1c20; --hatch:#24262b;
   --on-mark:#16171a; --shadow:rgba(0,0,0,.4);
   --flaky:#9aa0ff; --flaky-ink:#c3c6ff; --flaky-bg:#24264a;
+  --logo-bg:#fff;
   color-scheme:dark;
 }
 }
@@ -1010,6 +1024,10 @@ button{font:inherit;color:inherit}
 
 /* ===== BLOCK: run strip ===== */
 .strip{height:var(--strip);display:flex;align-items:center;gap:20px;padding:0 16px;border-bottom:1px solid var(--line);background:var(--bg);overflow:hidden}
+.strip__brand{display:flex;align-items:center;gap:10px;min-width:0;max-width:340px;padding-right:20px;border-right:1px solid var(--line)}
+.strip__brand~.strip__meta{flex-shrink:1000}
+.strip__logo{min-width:0;height:32px;max-width:160px;padding:2px;border-radius:var(--radius-sm);background:var(--logo-bg);object-fit:contain}
+.strip__name{flex-shrink:1000;font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .strip__status{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:700;white-space:nowrap}
 .strip__status svg{width:22px;height:22px}
 .strip__status--failed{color:var(--fail-ink)}
@@ -1360,6 +1378,7 @@ html:not(.js) .tabs__panel+.tabs__panel{border-top:1px solid var(--line)}
 @media screen and (max-width:860px){
   .strip{height:auto;min-height:var(--strip);flex-wrap:wrap;padding:8px 12px;gap:8px 12px}
   .strip__meta{margin-left:0;flex-wrap:wrap;white-space:normal;width:100%}
+  .strip__brand{width:100%;max-width:none;padding-right:0;border-right:0}
   .app{display:block;height:auto}
   .list{max-height:45vh;border-right:0;border-bottom:1px solid var(--line)}
   .detail{overflow:visible}

@@ -146,6 +146,8 @@ A ticket run is **red-first** when every requirement is proved red or already ho
 
 Each run writes a dashboard with one card per test: the requirement, its outcome, the steps with timings, the video, failure screenshots and the test code. A proved red test also gets a **Likely cause** tab, labelled as a hypothesis, and a **Fix with a coding agent** tab with a ready prompt for your coding agent. After `verify --fix`, the card says whether the fix changed the files the likely cause named.
 
+The page has a light and a dark mode. To show your team's name, logo and colours, add `dashboard` to the profile with `brandName`, `logo` and `themeCss`, a CSS file that overrides variables such as `--link`, `--sel`, `--pane` and `--radius`. [profile.md](skills/scenario-test/profile.md#the-dashboard) lists them all.
+
 ## Privacy
 
 - App passwords and tokens stay in the repository env file and storage state, read by Playwright and the scripts. The Jira token (environment variables or a credentials file) is read only by `fetch-jira.mjs`. The model sees none of them.
