@@ -1,0 +1,238 @@
+# Turns a Jira ticket, a sentence or a labelled issue into a draft pull request with one Playwright spec.
+# Copy to .github/workflows/ and read docs/cloud-draft-pr.md in the scenario-test repository first.
+name: Scenario test draft PR
+
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Jira key, Jira link, or the scenario in a sentence
+        required: true
+        type: string
+  # Uncomment to start from a GitHub issue. The run starts only when someone adds the label "scenario-test",
+  # and only people with triage rights can add labels. The title and text of the issue still reach the agent.
+  # issues:
+  #   types: [labeled]
+
+permissions: {}
+
+env:
+  # Set to the first scenario-test release that has headless.mjs --summary-file (v0.2.1 does not).
+  SCENARIO_TEST_REF: set-a-release-tag-or-commit
+
+jobs:
+  # The ticket text is untrusted and steers an agent with a shell, so this job can only read the repository.
+  agent:
+    if: github.event_name != 'issues' || github.event.label.name == 'scenario-test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      dashboard-url: ${{ steps.dashboard.outputs.artifact-url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci
+      - run: npx playwright install chromium --with-deps
+      - run: npm install --global @anthropic-ai/claude-code@2.1.346
+
+      - name: Fetch the plugin
+        uses: actions/checkout@v7
+        with:
+          repository: MarcinSufa/scenario-test
+          ref: ${{ env.SCENARIO_TEST_REF }}
+          path: scenario-test-plugin
+          # A read-only token for the plugin repository, needed while that repository is private.
+          token: ${{ secrets.SCENARIO_TEST_TOKEN || github.token }}
+          persist-credentials: false
+      - name: Move the plugin out of the checkout
+        run: mv scenario-test-plugin "$RUNNER_TEMP/scenario-test-plugin"
+
+      - name: Run the scenario
+        env:
+          SOURCE: ${{ inputs.source }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+          # Add the variables that "requires" names in your profile. Use a test account only.
+          # E2E_USER_EMAIL: ${{ secrets.E2E_USER_EMAIL }}
+          # E2E_USER_PASSWORD: ${{ secrets.E2E_USER_PASSWORD }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = issues ]; then
+            jq '.issue | {number, title, body}' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/issue.json"
+            set -- --github-issue-file "$RUNNER_TEMP/issue.json"
+          else
+            set -- "$SOURCE"
+          fi
+          code=0
+          node "$RUNNER_TEMP/scenario-test-plugin/scripts/headless.mjs" "$@" --summary-file "$RUNNER_TEMP/summary.json" || code=$?
+          echo "headless.mjs ended with exit $code; the next job reads the summary"
+
+      - name: Collect the results
+        id: collect
+        run: |
+          summary="$RUNNER_TEMP/summary.json"
+          scripts="$RUNNER_TEMP/scenario-test-plugin/scripts"
+          mkdir -p "$RUNNER_TEMP/handoff"
+          cp "$summary" "$RUNNER_TEMP/handoff/summary.json"
+          spec="$(jq -r '.specFile // empty' "$summary")"
+          if [ -n "$spec" ] && [ -f "$spec" ]; then
+            cp -- "$spec" "$RUNNER_TEMP/handoff/spec"
+            node "$scripts/evidence.mjs" export --spec "$spec" --out "$RUNNER_TEMP/evidence" || echo "::warning::The evidence was not exported"
+          fi
+          # The dashboard shows whatever the app showed, so it leaves this runner only for testDataOnly: true.
+          dashboard="$(jq -r 'if .testDataOnly == true then .dashboardDir // empty else empty end' "$summary")"
+          if [ -n "$dashboard" ]; then
+            node "$scripts/single-file.mjs" "$dashboard" --out "$RUNNER_TEMP/dashboard.html" || echo "::warning::The dashboard was not packed"
+          fi
+
+      # WARNING: videos and screenshots are not masked. Keep "testDataOnly": true in the profile only for an
+      # environment whose account sees test data and nothing else. Anyone who can read the repository can download this.
+      - name: Upload the dashboard (testDataOnly only)
+        id: dashboard
+        uses: actions/upload-artifact@v7
+        with:
+          name: scenario-test-dashboard
+          path: ${{ runner.temp }}/dashboard.html
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Upload the evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: scenario-test-evidence
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Upload the spec and the summary for the next job
+        uses: actions/upload-artifact@v7
+        with:
+          name: scenario-test-handoff
+          path: ${{ runner.temp }}/handoff
+          if-no-files-found: error
+          retention-days: 14
+
+  # This job can write, so it runs no code from the agent job and checks everything it takes from it.
+  draft-pr:
+    needs: agent
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: scenario-test-handoff
+          path: ${{ runner.temp }}/handoff
+      - name: Open the draft pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.ref_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DASHBOARD_URL: ${{ needs.agent.outputs.dashboard-url }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          summary="$RUNNER_TEMP/handoff/summary.json"
+          body="$RUNNER_TEMP/pr-body.md"
+
+          field() { jq -r "$1 // empty" "$summary" | tr -d '\r'; }
+          # Text from the artifact goes into an indented code block, where it cannot mention people, close issues or add links.
+          # Never print a Markdown list right before a block: the block would become text of the last list item.
+          block() { echo; jq -r "($1) | tostring | .[0:15000] | gsub(\"\r\"; \" \")" "$summary" | tr -d '\r' | sed 's/^/    /'; echo; }
+          links() {
+            echo "[Workflow run with the artifacts]($RUN_URL)"
+            echo
+            if [[ "$DASHBOARD_URL" =~ ^"$RUN_URL"/artifacts/[0-9]+$ ]]; then
+              echo "[Dashboard with videos and screenshots]($DASHBOARD_URL)"
+            else
+              echo "No dashboard: there was no red run, the environment is not \`testDataOnly: true\`, or packing failed"
+            fi
+          }
+          no_pr() {
+            {
+              echo "## No pull request"
+              echo
+              echo "$1"
+              block '"Verdict: \(.verdict)\nStatus: \(.status)\nReference: \(.reference // "none")\nProblem: \(.failure.message // .failure.title // "none")\nNext: \(.next // "none")"'
+              links
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+
+          verdict="$(field .verdict)"
+          case "$verdict" in
+            red-first | partial | defect-found | holds) ;;
+            *) no_pr "The run is inconclusive, so there is nothing to review yet."; exit 0 ;;
+          esac
+          spec="$(field .specFile)"
+          if [ -z "$spec" ]; then no_pr "The run wrote no spec."; exit 0; fi
+
+          test_dir="$(jq -r .testDir .scenario-test/profile.json | tr -d '\r')"
+          test_dir="${test_dir#./}"
+          test_dir="${test_dir%/}"
+          segment='[A-Za-z0-9_][A-Za-z0-9_.-]*'
+          if ! [[ "$spec" =~ ^$segment(/$segment)*\.(spec|test)\.[cm]?[jt]sx?$ ]] || [[ "$spec" != "$test_dir"/* ]]; then
+            no_pr "The spec path is not a plain path to a spec inside the test directory, so it was refused."
+            exit 1
+          fi
+          if [ ! -f "$RUNNER_TEMP/handoff/spec" ] || [ -L "$RUNNER_TEMP/handoff/spec" ]; then
+            no_pr "The summary names a spec, but the agent job handed over no spec file."
+            exit 1
+          fi
+
+          mkdir -p "$(dirname "$spec")"
+          cp "$RUNNER_TEMP/handoff/spec" "$spec"
+          chmod 644 "$spec"
+          git add -- "$spec"
+          if git diff --cached --quiet; then no_pr "The spec is already on $BASE, unchanged."; exit 0; fi
+
+          slug="$(field .reference | tr -cs 'A-Za-z0-9\n' '-' | head -n 1 | cut -c 1-60)"
+          slug="${slug#-}"
+          slug="${slug%-}"
+          if [ -z "$slug" ]; then slug="$(basename "$spec" | sed 's/\.[a-z]*\.[a-z]*$//' | tr -cs 'A-Za-z0-9\n' '-')"; fi
+          branch="scenario-test/$slug"
+          if git ls-remote --exit-code --heads origin "refs/heads/$branch" > /dev/null; then branch="$branch-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"; fi
+
+          {
+            echo "An agent wrote this spec from the text of a ticket. Read the spec before you run it."
+            echo
+            echo "**Verdict: $verdict**"
+            echo
+            links
+            block '"Status: \(.status)\nNext: \(.next // "none")"'
+            block '.prBlock // "No evidence block"'
+            if [ "$(field '.openConfirmations | length > 0')" = true ]; then
+              echo "### For the reviewer: failures nobody has confirmed"
+              echo
+              echo "Each test below failed, but not on a value the ticket states. Decide for each one: is it the ticket's bug, or is the test wrong?"
+              block '[.openConfirmations[] | "\(.requirement // "-"): \(.text // .test)\n  test: \(.test)\n  failed at: \(.step // "unknown step")\n  assertion: \(.assertion.text // "unknown")" + (if .message then "\n  message: \(.message)" else "" end) + (if .derivedActual then "\n  derived actual value: \(.derivedActual.value) (\(.derivedActual.reasoning))" else "" end)] | join("\n\n")'
+              echo "To record an answer, import the \`scenario-test-evidence\` artifact and run \`evidence.mjs confirm\`."
+              echo
+            fi
+            if [ "$(field '.testCodeMatchesRed == false')" = true ]; then
+              echo "> **Warning:** the test code changed after the recorded red run, so the evidence does not cover it as it is here."
+              echo
+            fi
+            if [ "$(field '.changedSpecs - [.specFile] | length > 0')" = true ]; then
+              echo "The run also changed these files in the test directory. They are not in this pull request:"
+              block '.changedSpecs - [.specFile] | join("\n")'
+            fi
+          } > "$body"
+
+          git switch --quiet --create "$branch"
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit --quiet -m "Add scenario test for $slug"
+          git push --quiet origin "HEAD:refs/heads/$branch"
+          if ! url="$(gh pr create --draft --base "$BASE" --head "$branch" --title "Add scenario test for $slug" --body-file "$body")"; then
+            no_pr "The branch $branch was pushed, but the pull request was not created. Check that the repository allows GitHub Actions to create pull requests."
+            exit 1
+          fi
+          printf '## Draft pull request\n\n%s\n\nVerdict: %s\n\n' "$url" "$verdict" >> "$GITHUB_STEP_SUMMARY"
+          links >> "$GITHUB_STEP_SUMMARY"

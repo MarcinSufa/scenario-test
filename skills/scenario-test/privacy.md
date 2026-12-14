@@ -4,7 +4,7 @@
 
 - Application passwords and tokens stay in the repository env file and storage state. Scripts and Playwright read them.
 - The Jira token is read only by `fetch-jira.mjs`.
-- Credentials pasted into a ticket are masked by `fetch-jira.mjs` on the token route before text is printed.
+- Credentials pasted into a ticket are masked by `fetch-jira.mjs` on the token route before text is printed. In an issue given with `--github-issue-file`, `headless.mjs` masks them before the session starts.
 - Raw run output includes Playwright terminal output, report stdout and stderr, and report attachments. It may contain logged data or tokens. Run and probe scripts save it in the evidence folder and print none of it.
 - Every run records a video of each tested project (login and other setup projects excluded) and keeps failure screenshots. The dashboard embeds both, and they show whatever the app showed, including real data in a shared environment. Tell the person this, and have them watch the dashboard before sharing it outside the team.
 

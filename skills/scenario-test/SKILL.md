@@ -17,8 +17,8 @@ Read the reference for the branch you are handling: [profile.md](profile.md) for
 - `init`: follow [profile.md](profile.md). Inspect the Playwright config and test files, propose what they show, ask about details they do not establish, then save a profile in the home folder. Save in the repository only if the person asks. Keep an existing profile untouched unless `init --refresh` is requested; refresh it from the repository and retain edited fields only when they still validate.
 - `verify <ref or spec>`: verify the recorded red run after the fix.
 - Empty argument: ask for a source sentence or link. In a non-interactive run, stop and request one.
-- To run without a person, from the repository: `node "${CLAUDE_PLUGIN_ROOT}/scripts/headless.mjs" <Jira key or link | sentence>` or `--slack-file <file with the pasted post>`. It starts a non-interactive session that cannot commit, push, or move the checkout.
-- A Jira key or issue URL is Jira. A Slack message URL is Slack. Text starting with `Slack post:` is a pasted Slack post: source `slack`, reference null. Anything else is the scenario text.
+- To run without a person, from the repository: `node "${CLAUDE_PLUGIN_ROOT}/scripts/headless.mjs" <Jira key or link | sentence>` or `--slack-file <file>` or `--github-issue-file <file>`. It starts a non-interactive session that cannot commit, push, or move the checkout.
+- A Jira key or issue URL is Jira. A Slack message URL is Slack. Text starting with `Slack post:` is a pasted Slack post: source `slack`, reference null. `GitHub issue GH-<number>:` starts a pasted issue: source `github`, reference `GH-<number>`. Anything else is the scenario text.
 
 ## Prepare
 
@@ -108,7 +108,7 @@ Report the result and name any gaps. When `causeCheck` is present, say for each 
 
 ## Feedback
 
-Ask in one round whether the spec exactly matches the requested scenario (yes or no) and for a rating from 1 to 10. Record source, reference, spec path, exact match, rating, correction count, repair run count, and final verdict. Pipe one JSON object with fields `source` (`jira`, `slack`, or `prompt`), `reference` (string or null), `specFile`, `exactMatch` (boolean or null), `rating` (integer 1 to 10 or null), `corrections` (non-negative integer), `repairRuns` (the real count, which may exceed 2; the line then records `overBudget: true`), and `verdict` to `node "${CLAUDE_PLUGIN_ROOT}/scripts/append-feedback.mjs"` on stdin:
+Ask in one round whether the spec exactly matches the requested scenario (yes or no) and for a rating from 1 to 10. Pipe one JSON object with fields `source` (`jira`, `slack`, `github`, or `prompt`), `reference` (string or null), `specFile`, `exactMatch` (boolean or null), `rating` (integer 1 to 10 or null), `corrections` (non-negative integer), `repairRuns` (the real count, which may exceed 2; the line then records `overBudget: true`), and `verdict` to `node "${CLAUDE_PLUGIN_ROOT}/scripts/append-feedback.mjs"` on stdin:
 
 ```sh
 node "${CLAUDE_PLUGIN_ROOT}/scripts/append-feedback.mjs" <<'JSON'
@@ -116,7 +116,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/append-feedback.mjs" <<'JSON'
 JSON
 ```
 
-The accepted verdicts are `red-first`, `partial`, `holds`, `defect-found`, and `inconclusive`. Use null for exact match and rating when the run is non-interactive. Fix a rejected field named by the script and retry.
+Verdicts: `red-first`, `partial`, `holds`, `defect-found`, `inconclusive`. Use null for exact match and rating when the run is non-interactive. Fix a rejected field named by the script and retry.
 
 ## Hard rules
 

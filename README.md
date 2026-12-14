@@ -81,7 +81,10 @@ To run without a person (a CI job or a chat bot), call the headless entry point 
 ```sh
 node "<plugin root>/scripts/headless.mjs" PROJ-123
 node "<plugin root>/scripts/headless.mjs" --slack-file post.txt
+node "<plugin root>/scripts/headless.mjs" --github-issue-file issue.json
 ```
+
+Add `--summary-file <path>` to get one JSON file with the result, the cost, the spec and the pull request block. [From a ticket to a draft pull request](docs/cloud-draft-pr.md) has a GitHub Actions workflow built on it.
 
 It starts a non-interactive session that cannot commit, push or move the checkout. Questions it would have asked become recorded assumptions or gaps.
 

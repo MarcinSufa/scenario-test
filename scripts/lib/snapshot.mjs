@@ -92,6 +92,13 @@ export function uncommittedFiles({ cwd, tree, commit, profile, specFile }) {
     .sort();
 }
 
+export function uncommittedIn({ cwd, path }) {
+  const prefix = git(cwd, ['rev-parse', '--show-prefix']).trim();
+  return git(cwd, ['status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', '--', path]).split('\0').filter(Boolean)
+    .filter((entry) => !entry.slice(0, 2).includes('D'))
+    .map((entry) => posix.relative(prefix, entry.slice(3)));
+}
+
 export function diffOf({ cwd, from, to, path }) {
   return git(cwd, ['diff', from, to, '--', path]);
 }
@@ -106,8 +113,33 @@ export function changedByFix({ cwd, fix }) {
   return changedFiles({ cwd, from: commits[0], to: commits[1] });
 }
 
+function hasObject(cwd, name) {
+  try { git(cwd, ['cat-file', '-e', name]); return true; } catch { return false; }
+}
+
 export function hasCommit({ cwd, commit }) {
-  try { git(cwd, ['cat-file', '-e', `${commit}^{commit}`]); return true; } catch { return false; }
+  return hasObject(cwd, `${commit}^{commit}`);
+}
+
+export function restoreRedTree({ cwd, profile, specFile, red }) {
+  if (hasObject(cwd, `${red.snapshot}^{tree}`)) return true;
+  if (!red.commit || !hasCommit({ cwd, commit: red.commit })) return false;
+  const directory = mkdtempSync(join(tmpdir(), 'scenario-test-index-'));
+  const committed = { GIT_INDEX_FILE: join(directory, 'committed') };
+  const rebuilt = { GIT_INDEX_FILE: join(directory, 'rebuilt') };
+  const matches = () => git(cwd, ['write-tree'], { env: rebuilt }).trim() === red.snapshot;
+
+  try {
+    git(cwd, ['read-tree', red.commit], { env: committed });
+    const testCode = git(cwd, ['ls-files', '-s', '-z', '--full-name', '--', ...testCodePaths(profile)], { env: committed });
+    git(cwd, ['update-index', '-z', '--index-info'], { env: rebuilt, input: testCode });
+    if (matches()) return true;
+    // The spec is usually still uncommitted during its red run.
+    git(cwd, ['update-index', '--add', '--', specFile], { env: rebuilt });
+    return matches();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 }
 
 export function changedSinceCommit({ cwd, commit }) {

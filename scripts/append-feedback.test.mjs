@@ -36,6 +36,10 @@ test('each bad field is named, all in one message', () => {
   });
 });
 
+test('a GitHub issue is a source', () => {
+  assert.equal(JSON.parse(buildLine({ ...input, source: 'github', reference: 'GH-123' }, { pluginVersion: '0.1.0', repository: 'repo' })).source, 'github');
+});
+
 test('a repair count above the budget of two is recorded as it was and marked over budget', () => {
   const record = JSON.parse(buildLine({ ...input, repairRuns: 5 }, { pluginVersion: '0.1.0', repository: 'repo' }));
   assert.equal(record.repairRuns, 5);
