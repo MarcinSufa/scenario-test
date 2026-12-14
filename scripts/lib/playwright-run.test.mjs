@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -644,6 +644,38 @@ test('a logo that links to another kind of file is not read', (t) => {
   }
   assert.equal(resolveBrand(fx.dir, { logo: '.scenario-test/env.svg' }).logo, undefined);
   assert.match(warn.mock.calls[0].arguments[0], /links to a file that is not \.svg/);
+});
+
+test('a theme brings its own fonts from the repository, and the single file keeps them', async (t) => {
+  const fonts = join(fx.dir, 'node_modules', 'team-font');
+  mkdirSync(fonts, { recursive: true });
+  const bundled = fileURLToPath(new URL('../../node_modules/playwright-core/lib/vite/traceViewer/', import.meta.url));
+  copyFileSync(join(bundled, readdirSync(bundled).find((name) => name.endsWith('.ttf'))), join(fonts, 'team font.ttf'));
+  const outside = mkdtempSync(join(tmpdir(), 'font-outside-'));
+  try {
+    writeFileSync(join(outside, 'secret.woff2'), 'outside bytes');
+    symlinkSync(outside, join(fx.dir, '.scenario-test', 'linked-fonts'), 'junction');
+    const { file, html, warnings } = await brandedRun(t, 'brand-font', { themeCss: '.scenario-test/fonts.css' }, {
+      'fonts.css': `@font-face{font-family:Team;src:url("../node_modules/team-font/team%20font.ttf?v=1#x") format("truetype")}
+@font-face{font-family:Gone;src:url(./gone.woff2)}
+@font-face{font-family:Linked;src:url('linked-fonts/secret.woff2')}
+:root{--sans:Team,sans-serif;--mono:Team,monospace}\n`,
+    });
+    assert.equal(warnings.length, 2, warnings.join('\n'));
+    assert.match(warnings[0], /dashboard font \.\/gone\.woff2 is left out/);
+    assert.match(warnings[1], /dashboard font linked-fonts\/secret\.woff2 is left out.*outside the repository/);
+    assert.ok(!html.includes(Buffer.from('outside bytes').toString('base64')));
+    for (const [name, page] of [['page', html], ['single', singleFile(dirname(file))]]) {
+      const seen = await inBrowser(page, `brand-font-${name}`, (tab) => tab.evaluate(async () => {
+        const [face] = await document.fonts.load('13px Team');
+        return [face?.status, getComputedStyle(document.body).fontFamily, getComputedStyle(document.querySelector('code, .mono')).fontFamily];
+      }));
+      assert.deepEqual(seen, ['loaded', 'Team, sans-serif', 'Team, monospace'], name);
+    }
+  } finally {
+    rmSync(join(fx.dir, '.scenario-test', 'linked-fonts'), { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
 });
 
 test('a theme that names an outside address warns, and the page never contacts it', async (t) => {

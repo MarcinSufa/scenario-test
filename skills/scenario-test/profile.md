@@ -89,7 +89,18 @@ Both paths are relative to the repository root, also when the profile is in the 
 @media screen { :root.dark { --sel: #2dd4bf; --link: #5eead4; } }
 ```
 
-A shared report must not contact another host, so a page with a theme blocks outside addresses in `@import` and `url()`, and the run warns about them. Embed fonts and pictures as `data:` URIs; a relative `url()` does not work, because the dashboard is written outside the repository.
+A shared report must not contact another host, so a page with a theme blocks outside addresses in `@import` and `url()`, and the run warns about them. Embed pictures as `data:` URIs; a relative `url()` to a picture does not work, because the dashboard is written outside the repository.
+
+Fonts are embedded for you: a relative `url()` to a `.woff2`, `.woff`, `.ttf` or `.otf` file is read from the theme file's folder and must stay inside the repository, `node_modules` included. Name only the subsets and weights you need, because each one makes every dashboard larger. A font that cannot be read is left out with a warning.
+
+```css
+@font-face {
+  font-family: Manrope;
+  font-weight: 200 800;
+  src: url("../node_modules/@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2") format("woff2");
+}
+:root { --sans: Manrope, system-ui, sans-serif; }
+```
 
 ## Location and lookup
 
