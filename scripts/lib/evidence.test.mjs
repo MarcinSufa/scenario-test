@@ -134,6 +134,16 @@ test('prBlock places non-empty provenance after requirements and before Green ru
   assert.ok(!block.includes('Other uncommitted test files in the green run:'));
 });
 
+test('prBlock names the likely cause after the requirements, as a hypothesis', () => {
+  const cause = { test: 'R1 total', project: 'chromium', summary: 'The check is strict,\nso 50 pays.', confidence: 'high', locations: [{ file: 'src/pricing.js', line: 5 }, { file: 'src/cart.js', line: 9 }], basis: ['b'], check: 'c' };
+  const evidence = { reference: null, specFile: 'tests/cart.spec.ts', red: { date: '2026-12-01T00:00:00Z', environment: 'local', commit: null, tests: [{ title: 'R1 total', project: 'chromium', requirement: 'R1', outcome: 'red-matches-ticket', stepTitle: 'expected: total is 5' }], causes: [cause, { ...cause, test: 'renamed test', confidence: 'low', writtenAfterFix: true }] }, requirements: [{ id: 'R1', outcome: 'proved-red', confirmedBy: 'ticket' }], green: null };
+  assert.deepEqual(prBlock(evidence).split('\n').slice(-3), [
+    'Likely cause of R1 (hypothesis, high confidence): The check is strict, so 50 pays. See src/pricing.js:5, src/cart.js:9',
+    'Likely cause of renamed test (hypothesis, low confidence, not independent): The check is strict, so 50 pays. See src/pricing.js:5, src/cart.js:9',
+    'Green run: not yet',
+  ]);
+});
+
 test('prBlock omits provenance lines for old evidence and empty arrays', () => {
   const block = prBlock({ reference: null, specFile: 'tests/cart.spec.ts', red: { date: '2026-12-01T00:00:00Z', environment: 'local', commit: null, modifiedSetup: [], uncommittedTestFiles: [], tests: [] }, requirements: [], green: { date: '2026-12-02T00:00:00Z', environment: 'local', commit: null, result: 'green', modifiedSetup: [], uncommittedTestFiles: [] } });
   assert.doesNotMatch(block, /Uncommitted setup files|Other uncommitted test files|Simulated input/);
