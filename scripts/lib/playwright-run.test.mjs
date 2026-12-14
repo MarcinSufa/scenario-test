@@ -3,7 +3,7 @@ import { after, test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { copyFixture } from '../__fixtures__/copy-fixture.mjs';
 import { playwrightProblem, runPlaywright, specFilterPattern } from './playwright-run.mjs';
 
@@ -503,4 +503,42 @@ export default class extends DashboardReporter {
   const { stderr } = spawnSync('npx playwright test old-results --project=main --reporter=./old-results-reporter.ts', { cwd: fx.dir, shell: true, encoding: 'utf8', env: { ...fx.env, SCENARIO_TEST_DASHBOARD_DIR: dashboardDir } });
   assert.doesNotMatch(stderr, /could not write/);
   assert.match(readFileSync(join(dashboardDir, 'index.html'), 'utf8'), /read from the test itself/);
+});
+
+test('the dashboard has a light and a dark palette, and every screen colour is one of their variables', async () => {
+  const r = await runPlaywright({ cwd: fx.dir, profile, environment: 'local', spec: 'tests/demo-2-clean.spec.ts', outDir, label: 'palette', env: fx.env });
+  assert.equal(r.problem, null);
+  const css = readFileSync(r.dashboardFile, 'utf8').match(/<style>([\s\S]*?)<\/style>/)[1];
+  const namesIn = (selector) => {
+    const at = css.indexOf(`${selector}{`);
+    assert.ok(at >= 0, `no ${selector} palette`);
+    return new Set([...css.slice(at).split('}')[0].matchAll(/(--[\w-]+):/g)].map(([, name]) => name));
+  };
+  const light = namesIn(':root');
+  for (const name of ['--link', '--sel-ink', '--hover', '--radius', ...namesIn(':root.dark')]) assert.ok(light.has(name), `${name} has no light value`);
+  const rules = css.replace(/:root(?:\.dark)?\{[^}]*\}/g, '').replace(/@media print\{(?:[^{}]*\{[^}]*\})*\s*\}/g, '');
+  assert.doesNotMatch(rules, /#[0-9a-f]{3,8}\b|rgba?\(/i);
+});
+
+test('the Dark mode button switches the page, ?theme forces a mode, and html.js survives both', async () => {
+  const { chromium } = await import('@playwright/test');
+  const r = await runPlaywright({ cwd: fx.dir, profile, environment: 'local', spec: 'tests/demo-2-clean.spec.ts', outDir, label: 'modes', env: fx.env });
+  const url = pathToFileURL(r.dashboardFile).href;
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ colorScheme: 'light' });
+    const look = () => page.evaluate(() => [document.documentElement.classList.contains('js'), document.documentElement.classList.contains('dark'), getComputedStyle(document.body).backgroundColor]);
+    const button = page.getByRole('button', { name: 'Dark mode' });
+    await page.goto(url);
+    assert.deepEqual(await look(), [true, false, 'rgb(255, 255, 255)']);
+    await button.click({ timeout: 2000 });
+    assert.deepEqual(await look(), [true, true, 'rgb(22, 23, 26)']);
+    assert.equal(await button.getAttribute('aria-pressed'), 'true');
+    await page.reload();
+    assert.equal((await look())[1], true, 'the choice is remembered');
+    await page.goto(`${url}?theme=light`);
+    assert.equal((await look())[1], false);
+  } finally {
+    await browser.close();
+  }
 });
