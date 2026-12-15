@@ -1,7 +1,7 @@
 {
   "name": "scenario-test",
   "private": true,
-  "version": "0.3.1",
+  "version": "0.3.2",
   "license": "MIT",
   "scripts": {
     "test": "node --test \"scripts/*.test.mjs\" \"scripts/lib/*.test.mjs\" \"skills/**/*.test.mjs\""
