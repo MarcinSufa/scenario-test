@@ -5,7 +5,7 @@ import { homeDir, repoSlug } from './lib/context.mjs';
 
 const PLUGIN_JSON = fileURLToPath(new URL('../.claude-plugin/plugin.json', import.meta.url));
 const PLUGIN_VERSION = JSON.parse(readFileSync(PLUGIN_JSON, 'utf8')).version;
-const SOURCES = ['jira', 'slack', 'prompt'];
+const SOURCES = ['jira', 'slack', 'github', 'prompt'];
 const VERDICTS = ['red-first', 'partial', 'holds', 'defect-found', 'inconclusive'];
 const REPAIR_BUDGET = 2;
 const FIELDS = {

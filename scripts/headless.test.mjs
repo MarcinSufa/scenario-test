@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { claudeArgs, promptFor } from './headless.mjs';
 
 const pluginRoot = 'C:/plugins/scenario-test';
@@ -126,7 +130,7 @@ test('a session with no stage remains an error even when an earlier run left com
   }
 });
 
-async function headlessSession(fx, calls) {
+async function headlessSession(fx, calls, { argv = ['DEMO-3'], after = '' } = {}) {
   const { runHeadless } = await import('./headless.mjs');
   const { writeFileSync } = await import('node:fs');
   const { spawn } = await import('node:child_process');
@@ -137,10 +141,11 @@ import { join } from 'node:path';
 for (const { script, args = [], input } of ${JSON.stringify(calls)}) {
   spawnSync(process.execPath, [join(process.argv[2], 'scripts', script), ...args], { input, encoding: 'utf8' });
 }
-process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result: 'all done, everything is proved' }) + '\\n');
+${after}
+process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', num_turns: 7, total_cost_usd: 0.42, result: 'all done, everything is proved' }) + '\\n');
 `);
   return runHeadless({
-    argv: ['DEMO-3'], cwd: fx.dir, env: fx.env,
+    argv, cwd: fx.dir, env: fx.env,
     spawnClaude: (args, { cwd, env }) => spawn(process.execPath, [fakeClaude, args[args.indexOf('--plugin-dir') + 1]], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] }),
   });
 }
@@ -239,6 +244,158 @@ test('with an invalid profile the command prints the path of result.json last an
     assert.ok(resultFile.startsWith(fx.home));
     const result = JSON.parse(readFileSync(resultFile, 'utf8'));
     assert.deepEqual([result.status, result.stage], ['blocked', 'profile']);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+const summaryArgv = ['DEMO-3', '--summary-file', 'out/summary.json'];
+const readSummary = (fx) => JSON.parse(readFileSync(join(fx.dir, 'out', 'summary.json'), 'utf8'));
+
+test('--summary-file adds the session, the changed specs and the evidence of the spec', async () => {
+  const fx = await fixtureWithOneRed();
+  try {
+    rmSync(join(fx.dir, 'tests', 'demo-2-clean.spec.ts'));
+    const outcome = await headlessSession(fx, [saveBrief({ requirements: [{ id: 'R1', text: 'total', actual: '10' }] }), ...redCalls], { argv: summaryArgv });
+    const summary = readSummary(fx);
+    const { logFile, evidenceDir, dashboardDir, prBlock, ...rest } = summary;
+    assert.deepEqual(rest, {
+      ok: true, exitCode: 0, status: 'complete', subtype: 'success', numTurns: 7, totalCostUsd: 0.42,
+      changedSpecs: [demo3], specFile: demo3, reference: 'DEMO-3', verdict: 'red-first',
+      counts: { provedRed: 1, alreadyHolds: 0, gaps: 0, unconfirmed: 0, testBugs: 0 },
+      testDataOnly: true, testCodeMatchesRed: true, openConfirmations: [], failure: null, next: outcome.result.next,
+    });
+    assert.ok(existsSync(logFile));
+    assert.equal(JSON.parse(readFileSync(join(evidenceDir, 'evidence.json'), 'utf8')).reference, 'DEMO-3');
+    assert.ok(existsSync(join(dashboardDir, 'index.html')));
+    assert.match(prBlock, /^### Test first evidence[\s\S]*R1 proved red/);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('the summary names an unconfirmed red and says when the spec was edited after its red run', async () => {
+  const fx = await fixtureWithOneRed();
+  try {
+    const outcome = await headlessSession(fx, [saveBrief({ requirements: [{ id: 'R1', text: 'total' }] }), ...redCalls], {
+      argv: summaryArgv, after: `(await import('node:fs')).appendFileSync('${demo3}', '// edited after the run\\n');`,
+    });
+    const summary = readSummary(fx);
+    assert.deepEqual([summary.ok, summary.exitCode, summary.status, summary.verdict, summary.testCodeMatchesRed], [false, 3, 'needs-person', 'partial', false]);
+    assert.deepEqual(summary.openConfirmations, outcome.result.openConfirmations);
+    assert.equal(summary.openConfirmations[0].requirement, 'R1');
+    assert.match(summary.prBlock, /R1 unconfirmed/);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('the summary masks the values of the variables the profile requires', async () => {
+  const fx = await fixtureWithOneRed();
+  try {
+    await headlessSession(fx, [saveBrief({ requirements: [{ id: 'R1', text: 'total for fixture-user-value' }] }), ...redCalls], { argv: summaryArgv });
+    const summary = readSummary(fx);
+    assert.equal(summary.openConfirmations[0].requirement, 'R1');
+    assert.doesNotMatch(JSON.stringify(summary), /fixture-user-value/);
+    assert.match(JSON.stringify(summary.openConfirmations), /\[masked\]/);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('testDataOnly follows the profile as it was before the session', async () => {
+  const fx = await fixtureWithOneRed();
+  try {
+    const profileFile = join(fx.dir, '.scenario-test', 'profile.json');
+    const profile = JSON.parse(readFileSync(profileFile, 'utf8'));
+    profile.environments.local.testDataOnly = false;
+    writeFileSync(profileFile, JSON.stringify(profile));
+    await headlessSession(fx, [saveBrief({ requirements: [{ id: 'R1', text: 'total', actual: '10' }] }), ...redCalls], {
+      argv: summaryArgv, after: `(await import('node:fs')).writeFileSync('.scenario-test/profile.json', ${JSON.stringify(JSON.stringify({ ...profile, environments: { ...profile.environments, local: { ...profile.environments.local, testDataOnly: true } } }))});`,
+    });
+    assert.equal(readSummary(fx).testDataOnly, false);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('a run without a red run, a crashed session and an invalid profile all write an inconclusive summary', async () => {
+  const { runHeadless } = await import('./headless.mjs');
+  const fx = await fixtureWithOneRed();
+  try {
+    fx.env.FIXTURE_LOGIN = 'fail';
+    await headlessSession(fx, [saveBrief({ requirements: [{ id: 'R1', text: 'total' }] }), { script: 'probe.mjs' }], { argv: summaryArgv });
+    const blocked = readSummary(fx);
+    assert.deepEqual([blocked.ok, blocked.exitCode, blocked.verdict, blocked.specFile, blocked.reference, blocked.prBlock, blocked.dashboardDir], [false, 4, 'inconclusive', demo3, 'DEMO-3', null, null]);
+    assert.equal(blocked.failure.project, 'setup');
+
+    const crash = { argv: summaryArgv, cwd: fx.dir, env: fx.env, spawnClaude: () => { throw new Error('claude is not installed'); } };
+    await runHeadless(crash);
+    const crashed = readSummary(fx);
+    assert.deepEqual([crashed.ok, crashed.exitCode, crashed.verdict, crashed.subtype, crashed.numTurns, crashed.totalCostUsd, crashed.specFile], [false, 1, 'inconclusive', null, null, null, null]);
+
+    writeFileSync(join(fx.dir, '.scenario-test', 'profile.json'), '{ not json');
+    await runHeadless(crash);
+    const invalid = readSummary(fx);
+    assert.deepEqual([invalid.ok, invalid.exitCode, invalid.verdict, invalid.logFile, invalid.changedSpecs, invalid.testDataOnly], [false, 4, 'inconclusive', null, [], false]);
+    assert.match(invalid.failure.message, /Invalid profile/);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('a summary that cannot be written makes the run an error', async () => {
+  const fx = await fixtureWithOneRed();
+  try {
+    const outcome = await headlessSession(fx, [saveBrief({ requirements: [{ id: 'R1', text: 'total', actual: '10' }] }), ...redCalls], { argv: ['DEMO-3', '--summary-file', 'tests'] });
+    assert.deepEqual([outcome.exitCode, outcome.result.status], [1, 'complete']);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('an option without its value is refused', async () => {
+  const { runHeadless } = await import('./headless.mjs');
+  for (const argv of [['DEMO-3', '--summary-file'], ['--slack-file', '--summary-file', 'x'], ['--github-issue-file']]) {
+    await assert.rejects(runHeadless({ argv, spawnClaude: () => assert.fail('must not start') }), /Usage/);
+  }
+});
+
+test('a GitHub issue dump becomes a GH reference with its credentials masked', () => {
+  const issue = { number: 123, title: 'Total is wrong', body: 'Shows 10, password: hunter2secret', comments: [{ author: { login: 'octo' }, body: 'Use ghp_abcdefghijklmnopqrstuvwxyz' }] };
+  const prompt = promptFor({ githubIssue: JSON.stringify(issue) });
+  assert.match(prompt, /^\/scenario-test:scenario-test GitHub issue GH-123: Total is wrong\n/);
+  assert.match(prompt, /octo: Use \[masked\]/);
+  assert.match(prompt, /masked: 2$/);
+  assert.doesNotMatch(prompt, /hunter2secret|ghp_/);
+  assert.match(promptFor({ githubIssue: 'Total is wrong\nShows 10', issueNumber: '#45' }), /GitHub issue GH-45: Total is wrong\nShows 10/);
+  assert.match(promptFor({ githubIssue: '{"title":"No number","body":null}', issueNumber: '45' }), /GitHub issue GH-45: No number/);
+});
+
+test('a GitHub issue without a number or a text is refused', () => {
+  assert.throws(() => promptFor({ githubIssue: 'Total is wrong' }), /--github-issue-number/);
+  assert.throws(() => promptFor({ githubIssue: '{"number":"1; rm","title":"x"}' }), /--github-issue-number/);
+  assert.throws(() => promptFor({ githubIssue: '  ', issueNumber: '1' }), /empty/);
+  assert.throws(() => promptFor({ githubIssue: '{"number":1,"title":"","body":""}' }), /empty/);
+});
+
+test('a GH reference passes the brief, the spec check, the red run, the block and verify', async () => {
+  const fx = await fixtureWithOneRed();
+  try {
+    const spec = 'tests/GH-123-total.spec.ts';
+    renameSync(join(fx.dir, demo3), join(fx.dir, spec));
+    writeFileSync(join(fx.dir, 'issue.json'), JSON.stringify({ number: 123, title: 'Total', body: 'Shows 10' }));
+    const brief = { reference: 'GH-123', kind: 'bug', requirements: [{ id: 'R1', text: 'total', actual: '10' }] };
+    await headlessSession(fx, [
+      { script: 'evidence.mjs', args: ['requirements', '--spec', spec], input: JSON.stringify(brief) }, { script: 'probe.mjs' }, { script: 'run.mjs', args: ['--spec', spec] },
+    ], { argv: ['--github-issue-file', 'issue.json', '--summary-file', 'out/summary.json'] });
+    const summary = readSummary(fx);
+    assert.deepEqual([summary.reference, summary.specFile, summary.verdict], ['GH-123', spec, 'red-first']);
+    assert.match(summary.prBlock, /^Reference: GH-123$/m);
+    const script = (name, args, env = fx.env) => spawnSync(process.execPath, [fileURLToPath(new URL(`./${name}`, import.meta.url)), ...args], { cwd: fx.dir, env, encoding: 'utf8' });
+    assert.equal(script('check-spec.mjs', [spec, '--requirements', join(summary.evidenceDir, 'requirements.json')]).status, 0);
+    const verified = script('verify.mjs', ['--spec', 'gh-123'], { ...fx.env, FIXTURE_FIXED: '1' });
+    assert.equal(JSON.parse(verified.stdout).result, 'green');
   } finally {
     fx.cleanup();
   }

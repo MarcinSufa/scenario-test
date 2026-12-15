@@ -137,3 +137,30 @@ test('a route gives the accessibility tree of that page', { skip: !process.env.S
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });
+
+test('a route on a Playwright without ariaSnapshot says which version is needed', async () => {
+  const old = copyFixture();
+  try {
+    writeFileSync(join(old.dir, 'playwright.config.ts'), `import { chromium, defineConfig } from '@playwright/test';
+const browserType = Object.getPrototypeOf(chromium);
+const launch = browserType.launch;
+browserType.launch = async function (...args) {
+  const browser = await launch.apply(this, args);
+  const page = await browser.newPage();
+  delete Object.getPrototypeOf(page.locator('body')).ariaSnapshot;
+  await page.close();
+  return browser;
+};
+export default defineConfig({ testDir: './tests', use: { baseURL: process.env.FIXTURE_BASE_URL }, projects: [{ name: 'main' }] });
+`);
+    const result = await probe({ cwd: old.dir, profile, environment: 'local', route: 'cart', env: old.env });
+    assert.equal(result.ok, false);
+    assert.equal(result.kind, 'route-unsupported');
+    assert.equal(result.problem, '--route needs Playwright 1.49 or newer');
+    assert.equal(result.snapshotFile, null);
+    assert.equal(existsSync(join(dirname(result.logFile), `${basename(result.logFile, '.log')}.json`)), false);
+    assert.equal(existsSync(join(old.dir, profile.probePath)), false);
+  } finally {
+    old.cleanup();
+  }
+});

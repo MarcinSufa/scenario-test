@@ -2,15 +2,31 @@ import { spawn } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { evidenceDir, homeDir, loadProfile, specNameOf } from './lib/context.mjs';
-import { assertEvidenceSpec, readEvidence, readRequirements } from './lib/evidence.mjs';
+import { evidenceDir, homeDir, loadProfile, requiredSecrets, specNameOf } from './lib/context.mjs';
+import { assertEvidenceSpec, prBlock, readEvidence, readRequirements } from './lib/evidence.mjs';
 import { exitCodeOf, outcomeOf } from './lib/outcome.mjs';
+import { maskCredentials, maskDeep } from './lib/privacy.mjs';
+import { uncommittedIn, takeSnapshot } from './lib/snapshot.mjs';
 
-const USAGE = 'Usage: node scripts/headless.mjs <Jira key or link | scenario sentence> | --slack-file <file with the pasted post>';
+const USAGE = 'Usage: node scripts/headless.mjs <Jira key or link | scenario sentence> | --slack-file <file with the pasted post> | --github-issue-file <gh issue view JSON or text> [--github-issue-number <n>]; add --summary-file <path> for a JSON summary';
 const EVIDENCE_STAGES = ['red', 'confirm', 'verify'];
 const DENIED = ['commit', 'push', 'checkout', 'switch', 'reset', 'stash', 'restore', 'clean'].map((command) => `Bash(git ${command}:*)`);
 
-export function promptFor({ source, slackText }) {
+function githubIssueText(dump, issueNumber) {
+  let issue;
+  try { issue = JSON.parse(dump); } catch {}
+  if (!issue || typeof issue !== 'object') issue = { body: dump };
+  const number = String(issueNumber ?? issue.number ?? '').replace(/^#/, '');
+  if (!/^[1-9]\d*$/.test(number)) throw new Error('The GitHub issue has no number; pass it with --github-issue-number <n>');
+  const comments = (issue.comments ?? []).slice(-5).map((comment) => `${comment.author?.login ?? 'unknown'}: ${comment.body}`);
+  const text = [issue.title, issue.body, ...(comments.length ? ['Comments (last five):', ...comments] : [])].map((part) => (part ?? '').trim()).filter(Boolean).join('\n\n');
+  if (!text) throw new Error('The GitHub issue file is empty');
+  const { text: safe, masked } = maskCredentials(text);
+  return `GitHub issue GH-${number}: ${safe}\n\nmasked: ${masked}`;
+}
+
+export function promptFor({ source, slackText, githubIssue, issueNumber }) {
+  if (githubIssue !== undefined) return `/scenario-test:scenario-test ${githubIssueText(githubIssue, issueNumber)}`;
   if (slackText !== undefined) {
     const post = slackText.trim();
     if (!post) throw new Error('The Slack post file is empty');
@@ -34,10 +50,23 @@ export function claudeArgs(prompt, pluginRoot) {
 }
 
 function parse(argv, cwd) {
-  const at = argv.indexOf('--slack-file');
-  if (at === -1) return { source: argv.join(' ') };
-  if (!argv[at + 1]) throw new Error(USAGE);
-  return { slackText: readFileSync(resolve(cwd, argv[at + 1]), 'utf8') };
+  const rest = [...argv];
+  const take = (name) => {
+    const at = rest.indexOf(name);
+    if (at === -1) return undefined;
+    const [, value] = rest.splice(at, 2);
+    if (!value || value.startsWith('--')) throw new Error(USAGE);
+    return value;
+  };
+  const read = (path) => path && readFileSync(resolve(cwd, path), 'utf8');
+  const summaryFile = take('--summary-file');
+  return {
+    summaryFile: summaryFile && resolve(cwd, summaryFile),
+    slackText: read(take('--slack-file')),
+    githubIssue: read(take('--github-issue-file')),
+    issueNumber: take('--github-issue-number'),
+    source: rest.join(' '),
+  };
 }
 
 function startClaude(args, { cwd, env }) {
@@ -47,9 +76,9 @@ function startClaude(args, { cwd, env }) {
 async function runSession({ prompt, cwd, env, runDir, spawnClaude }) {
   const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
   const logFile = `${runDir}.jsonl`;
+  const child = spawnClaude(claudeArgs(prompt, pluginRoot), { cwd, env: { ...env, SCENARIO_TEST_RUN_DIR: runDir } });
   const log = createWriteStream(logFile);
   console.log(`Running headless in ${cwd}, log: ${logFile}`);
-  const child = spawnClaude(claudeArgs(prompt, pluginRoot), { cwd, env: { ...env, SCENARIO_TEST_RUN_DIR: runDir } });
   let last = '';
   child.stdout.on('data', (chunk) => {
     log.write(chunk);
@@ -75,14 +104,14 @@ async function runSession({ prompt, cwd, env, runDir, spawnClaude }) {
   } else {
     console.log(`claude ended with exit ${code} and no result line; see ${logFile}`);
   }
-  return result?.subtype === 'success';
+  return { logFile, ...(result?.type === 'result' ? result : {}) };
 }
 
 function readSpecEvidence(specFile, cwd, env) {
   try {
     const dir = evidenceDir(cwd, specNameOf(specFile, loadProfile(cwd, env).profile), env);
     assertEvidenceSpec(dir, specFile);
-    return { brief: readRequirements(dir), evidence: readEvidence(dir) };
+    return { dir, brief: readRequirements(dir), evidence: readEvidence(dir) };
   } catch {
     return {};
   }
@@ -98,19 +127,51 @@ function readRun(runDir, cwd, env) {
   }
   const dir = dirname(resolve(cwd, saved.result.requirementsFile));
   const touched = stages.some(({ stage }) => EVIDENCE_STAGES.includes(stage));
-  return { stages, brief: readRequirements(dir), evidence: touched ? readEvidence(dir) : null };
+  return { stages, dir, brief: readRequirements(dir), evidence: touched ? readEvidence(dir) : null };
+}
+
+function summaryOf({ cwd, env, profile, session, run: { dir, brief, evidence }, result, exitCode }) {
+  const red = evidence?.red;
+  const secrets = profile ? requiredSecrets(cwd, profile, env) : {};
+  const mask = (value) => maskDeep(value, secrets);
+  return {
+    ok: exitCode === 0,
+    exitCode,
+    status: result.status,
+    subtype: session.subtype ?? null,
+    numTurns: session.num_turns ?? null,
+    totalCostUsd: session.total_cost_usd ?? null,
+    logFile: session.logFile ?? null,
+    changedSpecs: profile ? uncommittedIn({ cwd, path: profile.testDir }) : [],
+    specFile: result.specFile,
+    reference: mask(evidence?.reference ?? brief?.reference ?? null),
+    verdict: result.verdict ?? 'inconclusive',
+    counts: evidence?.counts ?? null,
+    evidenceDir: dir ?? null,
+    dashboardDir: red?.dashboard && existsSync(red.dashboard) ? dirname(red.dashboard) : null,
+    prBlock: red ? mask(prBlock(evidence)) : null,
+    testDataOnly: Boolean(red) && profile.environments[red.environment]?.testDataOnly === true,
+    testCodeMatchesRed: red ? takeSnapshot({ cwd, profile, specName: specNameOf(result.specFile, profile), label: 'red', updateRef: false }).tree === red.snapshot : null,
+    openConfirmations: mask(result.openConfirmations),
+    failure: mask(result.failure),
+    next: mask(result.next),
+  };
 }
 
 export async function runHeadless({ argv, cwd = process.cwd(), env = process.env, spawnClaude = startClaude }) {
-  const prompt = promptFor(parse(argv, cwd));
+  const { summaryFile, ...source } = parse(argv, cwd);
+  const prompt = promptFor(source);
   let result = null;
   try {
     const logDir = resolve(cwd, homeDir(env), 'headless');
     mkdirSync(logDir, { recursive: true });
     const runDir = mkdtempSync(join(logDir, `${new Date().toISOString().replace(/[:.]/g, '-')}-`));
+    let profile = null;
     let profileProblem = null;
+    let session = {};
+    let run = {};
     try {
-      loadProfile(cwd, env);
+      ({ profile } = loadProfile(cwd, env));
     } catch (error) {
       profileProblem = error.message;
     }
@@ -119,18 +180,25 @@ export async function runHeadless({ argv, cwd = process.cwd(), env = process.env
       result = outcomeOf({ stages: [{ stage: 'profile', result: { problem: profileProblem } }] });
     } else {
       try {
-        const sessionOk = await runSession({ prompt, cwd, env, runDir, spawnClaude });
-        result = outcomeOf({ ...readRun(runDir, cwd, env), sessionOk });
+        session = await runSession({ prompt, cwd, env, runDir, spawnClaude });
+        run = readRun(runDir, cwd, env);
+        result = outcomeOf({ ...run, sessionOk: session.subtype === 'success' });
       } catch (error) {
         console.error(error.message);
+        run = {};
         result = outcomeOf({ stages: [], sessionOk: false });
       }
     }
     const resultFile = join(runDir, 'result.json');
     writeFileSync(resultFile, `${JSON.stringify(result, null, 2)}\n`, 'utf8');
-    return { exitCode: exitCodeOf(result.status), resultFile, result };
+    const exitCode = exitCodeOf(result.status);
+    if (summaryFile) {
+      mkdirSync(dirname(summaryFile), { recursive: true });
+      writeFileSync(summaryFile, `${JSON.stringify(summaryOf({ cwd, env, profile, session, run, result, exitCode }), null, 2)}\n`, 'utf8');
+    }
+    return { exitCode, resultFile, result };
   } catch (error) {
-    console.error(`result.json could not be written: ${error.message}`);
+    console.error(`The result could not be written: ${error.message}`);
     return { exitCode: 1, resultFile: null, result };
   }
 }

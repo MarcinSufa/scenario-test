@@ -17,8 +17,8 @@ Read the reference for the branch you are handling: [profile.md](profile.md) for
 - `init`: follow [profile.md](profile.md). Inspect the Playwright config and test files, propose what they show, ask about details they do not establish, then save a profile in the home folder. Save in the repository only if the person asks. Keep an existing profile untouched unless `init --refresh` is requested; refresh it from the repository and retain edited fields only when they still validate.
 - `verify <ref or spec>`: verify the recorded red run after the fix.
 - Empty argument: ask for a source sentence or link. In a non-interactive run, stop and request one.
-- To run without a person, from the repository: `node "${CLAUDE_PLUGIN_ROOT}/scripts/headless.mjs" <Jira key or link | sentence>` or `--slack-file <file with the pasted post>`. It starts a non-interactive session that cannot commit, push, or move the checkout.
-- A Jira key or issue URL is Jira. A Slack message URL is Slack. Text starting with `Slack post:` is a pasted Slack post: source `slack`, reference null. Anything else is the scenario text.
+- To run without a person, from the repository: `node "${CLAUDE_PLUGIN_ROOT}/scripts/headless.mjs" <Jira key or link | sentence>` or `--slack-file <file>` or `--github-issue-file <file>`. It starts a non-interactive session that cannot commit, push, or move the checkout.
+- A Jira key or issue URL is Jira. A Slack message URL is Slack. Text starting with `Slack post:` is a pasted Slack post: source `slack`, reference null. `GitHub issue GH-<number>:` starts a pasted issue: source `github`, reference `GH-<number>`. Anything else is the scenario text.
 
 ## Prepare
 
@@ -77,7 +77,7 @@ Each Playwright invocation writes its artifacts into a unique folder beside that
 
 The run prints JSON with the verdict, counts, requirement outcomes, test facts, expected step changes, and evidence and log paths. Give the person the printed `dashboard` path. If they want to send it as one file (a Slack or Jira attachment), run `node "${CLAUDE_PLUGIN_ROOT}/scripts/single-file.mjs" <dashboard folder>` and give them the printed path; the dashboard holds whatever the app showed, so say who will see it before they send it. Read [outcomes.md](outcomes.md) and use its confirmation and repair rules. After any test-bug repair, run the same command again. The command counts this spec's red runs in its evidence folder, except those stopped by a failed setup project before any test of the spec started; after the first run and two repair runs it refuses with a `Repair budget spent` problem. Then stop and report. Add `--over-budget` only when the person asks for another run; the evidence records `overBudget: true`. If a test is `environment-suspect`, stop, report the environment, and ask the person whether to continue; make no repairs. In a non-interactive run, stop and report.
 
-For each proved red test, write its likely cause with `scripts/cause.mjs`, following [cause.md](cause.md). The run prints the titles still without one in `causesMissing`, and so does `evidence.mjs confirm`. Empty that list before any app code is changed: a cause written later is accepted but marked as not independent.
+For each proved red test, write its likely cause with `scripts/cause.mjs`, following [cause.md](cause.md). The run and `evidence.mjs confirm` print the titles still without one in `causesMissing`. Empty it before any app code changes (a later cause is marked not independent); skip it when the app source is not here.
 
 Start the report with counts and the verdict in words. For a typed scenario, describe `holds` as a regression guard and `defect-found` as a newly found defect, not as "red first". Then give the spec path, each requirement's outcome and deciding step, what was not covered, any optional setup left out (`skippedSetup`), and the command to rerun it. Name any simulated input (`simulated`), uncommitted setup files (`modifiedSetup`) and other uncommitted test files (`uncommittedTestFiles`) the run printed. Print the block from:
 
@@ -108,7 +108,7 @@ Report the result and name any gaps. When `causeCheck` is present, say for each 
 
 ## Feedback
 
-Ask in one round whether the spec exactly matches the requested scenario (yes or no) and for a rating from 1 to 10. Record source, reference, spec path, exact match, rating, correction count, repair run count, and final verdict. Pipe one JSON object with fields `source` (`jira`, `slack`, or `prompt`), `reference` (string or null), `specFile`, `exactMatch` (boolean or null), `rating` (integer 1 to 10 or null), `corrections` (non-negative integer), `repairRuns` (the real count, which may exceed 2; the line then records `overBudget: true`), and `verdict` to `node "${CLAUDE_PLUGIN_ROOT}/scripts/append-feedback.mjs"` on stdin:
+Ask in one round whether the spec exactly matches the requested scenario (yes or no) and for a rating from 1 to 10. Pipe one JSON object with fields `source` (`jira`, `slack`, `github`, or `prompt`), `reference` (string or null), `specFile`, `exactMatch` (boolean or null), `rating` (integer 1 to 10 or null), `corrections` (non-negative integer), `repairRuns` (the real count, which may exceed 2; the line then records `overBudget: true`), and `verdict` to `node "${CLAUDE_PLUGIN_ROOT}/scripts/append-feedback.mjs"` on stdin:
 
 ```sh
 node "${CLAUDE_PLUGIN_ROOT}/scripts/append-feedback.mjs" <<'JSON'
@@ -116,7 +116,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/append-feedback.mjs" <<'JSON'
 JSON
 ```
 
-The accepted verdicts are `red-first`, `partial`, `holds`, `defect-found`, and `inconclusive`. Use null for exact match and rating when the run is non-interactive. Fix a rejected field named by the script and retry.
+Verdicts: `red-first`, `partial`, `holds`, `defect-found`, `inconclusive`. Use null for exact match and rating when the run is non-interactive. Fix a rejected field named by the script and retry.
 
 ## Hard rules
 

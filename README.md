@@ -81,7 +81,10 @@ To run without a person (a CI job or a chat bot), call the headless entry point 
 ```sh
 node "<plugin root>/scripts/headless.mjs" PROJ-123
 node "<plugin root>/scripts/headless.mjs" --slack-file post.txt
+node "<plugin root>/scripts/headless.mjs" --github-issue-file issue.json
 ```
+
+Add `--summary-file <path>` to get one JSON file with the result, the cost, the spec and the pull request block. [From a ticket to a draft pull request](docs/cloud-draft-pr.md) has a GitHub Actions workflow built on it.
 
 It starts a non-interactive session that cannot commit, push or move the checkout. Questions it would have asked become recorded assumptions or gaps.
 
@@ -146,20 +149,23 @@ A ticket run is **red-first** when every requirement is proved red or already ho
 
 Each run writes a dashboard with one card per test: the requirement, its outcome, the steps with timings, the video, failure screenshots and the test code. A proved red test also gets a **Likely cause** tab, labelled as a hypothesis, and a **Fix with a coding agent** tab with a ready prompt for your coding agent. After `verify --fix`, the card says whether the fix changed the files the likely cause named.
 
+The page has a light and a dark mode. To show your team's name, logo and colours, add `dashboard` to the profile with `brandName`, `logo` and `themeCss`, a CSS file that overrides variables such as `--link`, `--sel`, `--pane` and `--radius`, and the fonts in `--sans` and `--mono`. Font files from the repository are embedded in the page. [profile.md](skills/scenario-test/profile.md#the-dashboard) lists them all.
+
 ## Privacy
 
 - App passwords and tokens stay in the repository env file and storage state, read by Playwright and the scripts. The Jira token (environment variables or a credentials file) is read only by `fetch-jira.mjs`. The model sees none of them.
 - Raw Playwright output may hold logged data, so the scripts keep it in the local evidence folder and give the model only outcomes, step titles and file paths. Failure messages and page snapshots reach the model only for an environment the profile marks as test data only.
 - Credentials pasted into a Jira ticket are masked on the token route. Text pasted into the chat is not, so the agent flags any credential it sees and advises rotating it.
 - Every run records video and keeps any failure screenshots, and they show whatever the app showed. Dashboard text is masked for known credential values, images and video are not. Watch the dashboard before sharing it outside the team.
-- An exported evidence folder holds the requirements, the evidence, the last probe records and a git bundle of the red snapshot. Raw logs, reports, videos, page snapshots and the dashboard stay out. The bundle contains the repository's test code, so share the folder only with people who may read the repository.
+- An exported evidence folder holds the requirements, the evidence, the last probe records and a git bundle of the red snapshot. Values of the variables the profile requires are masked in its text, as in the headless summary. Raw logs, reports, videos, page snapshots and the dashboard stay out. The bundle contains the repository's test code, so share the folder only with people who may read the repository.
 - The plugin writes requirements and file names in its own words and copies no customer names, e-mails or order numbers from the source.
 
 ## Requirements
 
 - Claude Code with plugin support.
 - Node.js. CI runs Node 24.
-- A repository with Playwright and a working config. The plugin is tested with Playwright 1.65.
+- A Git repository with JavaScript or TypeScript tests on `@playwright/test` 1.42 or newer and a working config (`.ts`, `.mts`, `.js`, `.mjs` or `.cjs`). Reading a page with `probe.mjs --route` needs 1.49 or newer. CI runs Playwright 1.65.
+- A web app served over HTTP or HTTPS, with its address in Playwright's `baseURL`. The app's source code may be in another repository; the likely cause is then left out.
 - For Jira, either `JIRA_BASE_URL`, `JIRA_EMAIL` and `JIRA_API_TOKEN` in the environment (or a JSON file named by `JIRA_CREDENTIALS_FILE`) for `fetch-jira.mjs`, or an Atlassian tool in the session, or a pasted ticket.
 - For Slack, a session tool that reads the message and its thread, or a pasted post.
 

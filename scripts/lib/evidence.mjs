@@ -128,6 +128,13 @@ function uncommittedLines(run, label) {
   ];
 }
 
+function causeLine(cause, tests) {
+  const fact = tests.find((item) => item.title === cause.test && (item.project || null) === cause.project);
+  const independence = cause.writtenAfterFix ? ', not independent' : '';
+  const places = cause.locations.map(({ file, line }) => `${file}:${line}`).join(', ');
+  return `Likely cause of ${fact?.requirement || cause.test} (hypothesis, ${cause.confidence} confidence${independence}): ${cause.summary} See ${places}`;
+}
+
 export function prBlock(evidence) {
   const red = evidence.red;
   const lines = [
@@ -145,6 +152,7 @@ export function prBlock(evidence) {
     else if (requirement.outcome === 'test-bug') lines.push(`- ${requirement.id} has a test bug`);
     else lines.push(`- ${requirement.id} unconfirmed${fact?.stepTitle ? ` at "${fact.stepTitle}"` : ''}${derivedNote(fact)}`);
   }
+  lines.push(...(red?.causes || []).map((cause) => causeLine(cause, red.tests)));
   lines.push(...uncommittedLines(red, 'red'));
   lines.push(...new Set((red?.tests || []).flatMap((fact) => (fact.simulated || []).map((description) => `Simulated input in ${fact.requirement || fact.title}: ${description}`))));
   if (!evidence.green) lines.push('Green run: not yet');

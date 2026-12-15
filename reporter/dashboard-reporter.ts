@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import type { FullConfig, FullResult, Reporter, Suite, TestCase, TestResult } from '@playwright/test/reporter';
 import { applyVideoTimes, parseCheckpoint, parseRunContext, type Card, type Checkpoint, type Outcome, type Requirement, type StepCheck } from './evidence';
 import { renderPage } from './render';
+import { loadBrand } from '../scripts/lib/branding.mjs';
 import { maskDeep } from '../scripts/lib/privacy.mjs';
 import { videoShrinker } from '../scripts/lib/shrink-video.mjs';
 
@@ -69,7 +70,7 @@ export default class DashboardReporter implements Reporter {
 
       const file = path.join(outputDir, 'index.html');
       const secrets = Object.fromEntries((JSON.parse(process.env.SCENARIO_TEST_MASK_VALUES || '[]') as string[]).map((value, index) => [String(index), value]));
-      fs.writeFileSync(file, renderPage({ cards: maskDeep(cards, secrets), startTime: result.startTime, durationMs: result.duration, status: result.status }));
+      fs.writeFileSync(file, renderPage({ cards: maskDeep(cards, secrets), startTime: result.startTime, durationMs: result.duration, status: result.status, brand: loadBrand(process.env.SCENARIO_TEST_DASHBOARD_BRAND) }));
       console.log(`Dashboard: ${file}`);
     } catch (error) {
       console.error(`Dashboard reporter could not write the page: ${describe(error)}`);
@@ -270,7 +271,7 @@ function readSource(file: string): Pick<Card, 'source' | 'sourceError'> {
 }
 
 function annotationsOf(test: TestCase, result: TestResult): TestResult['annotations'] {
-  return result.annotations.length ? result.annotations : test.annotations;
+  return result.annotations?.length ? result.annotations : test.annotations;
 }
 
 function failingTestStep(steps: TestResult['steps']): string | undefined {
