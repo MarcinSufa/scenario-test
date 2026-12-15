@@ -1,11 +1,12 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { classifyReport } from './lib/classify.mjs';
+import { classifyReport, splitUncommitted } from './lib/classify.mjs';
 import { assertEvidenceSpec, readEvidence, readRequirements, writeEvidence, expectedStepChanges } from './lib/evidence.mjs';
-import { evidenceDir, environmentOf, homeDir, loadProfile, repoSlug, specNameOf, assertSafeRelativePath, withSpecLock } from './lib/context.mjs';
+import { evidenceDir, environmentOf, homeDir, loadProfile, repoSlug, requiredSecrets, specNameOf, assertSafeRelativePath, withSpecLock } from './lib/context.mjs';
+import { recordStage } from './lib/outcome.mjs';
 import { commitOf, nextRunDate, playwrightProblem, runPlaywright } from './lib/playwright-run.mjs';
-import { changedByFix, changedFiles, changedSinceCommit, diffOf, takeSnapshot, updateSnapshotRef } from './lib/snapshot.mjs';
+import { changedByFix, changedFiles, changedSinceCommit, diffOf, hasCommit, restoreRedTree, takeSnapshot, uncommittedFiles, updateSnapshotRef } from './lib/snapshot.mjs';
 import { expectedSteps } from './lib/spec-parse.mjs';
 import { readLastProbe } from './probe.mjs';
 
@@ -79,18 +80,24 @@ function empty(result, problem = null, logFile = null, dashboard = null) {
   return { result, problem, gaps: [], failures: [], changedFiles: [], expectedStepsChanged: [], specDiff: '', causeCheck: null, logFile, dashboard };
 }
 
+function missingRedSnapshot(cwd, specName, specFile, red) {
+  const shallow = red.commit && !hasCommit({ cwd, commit: red.commit }) ? ` The red commit ${red.commit.slice(0, 7)} is missing too; fetch the full history (fetch-depth: 0 in actions/checkout) and try again first.` : '';
+  return `The test code differs from the red run, and its red snapshot refs/scenario-test/${specName}/red is not in this clone, so the change cannot be shown.${shallow} To bring the snapshot over, run "evidence.mjs export --spec ${specFile} --out <folder>" in the clone that made the red run, then "evidence.mjs import <folder> --replace" here. Nothing was run`;
+}
+
 function causeCheck(cwd, red, fix, fixChanged) {
   if (!red.causes?.length || !red.commit) return null;
-  const changed = fix ? fixChanged : changedSinceCommit({ cwd, commit: red.commit });
+  const comparable = Boolean(fix) || hasCommit({ cwd, commit: red.commit });
+  const changed = fix ? fixChanged : comparable ? changedSinceCommit({ cwd, commit: red.commit }) : [];
   const against = fix ? (fix.includes('..') ? `commits ${fix}` : `commit ${fix.slice(0, 7)}`) : `everything since the red commit ${red.commit.slice(0, 7)}`;
   return red.causes.map((cause) => {
     const named = [...new Set(cause.locations.map((item) => item.file))];
-    return { test: cause.test, project: cause.project, named, changed: named.filter((file) => changed.includes(file)), against };
+    return { test: cause.test, project: cause.project, named, changed: named.filter((file) => changed.includes(file)), against, ...(cause.writtenAfterFix ? { check: 'not independent' } : comparable ? {} : { check: 'red commit not available' }) };
   });
 }
 
 function safeFailure(fact) {
-  const { message, ...safe } = fact;
+  const { message, errorLine, ...safe } = fact;
   return safe;
 }
 
@@ -133,7 +140,9 @@ async function verifyUnlocked({ cwd = process.cwd(), spec, accept = false, fix, 
   } catch {
     return empty('inconclusive', 'Could not snapshot the test code');
   }
-  const run = await runPlaywright({ cwd, profile, environment: selectedEnvironment.name, spec: safeSpec, outDir: dir, label: 'green', extraEnv, env, now: nextRunDate(dir, 'green') });
+  const sameTestCode = initialSnapshot.tree === evidence.red.snapshot;
+  if (!sameTestCode && !restoreRedTree({ cwd, profile, specFile: safeSpec, red: evidence.red })) return empty('inconclusive', missingRedSnapshot(cwd, specName, safeSpec, evidence.red));
+  const run = await runPlaywright({ cwd, profile, environment: selectedEnvironment.name, spec: safeSpec, outDir: dir, label: 'green', extraEnv, env, now: nextRunDate(dir, 'green'), skipSetup: evidence.red.skippedSetup ?? [] });
   if (run.problem || !run.started || !run.reportFile) return empty('inconclusive', run.problem || 'Playwright did not start', run.logFile, run.dashboardFile);
   let report;
   try {
@@ -148,33 +157,36 @@ async function verifyUnlocked({ cwd = process.cwd(), spec, accept = false, fix, 
     return empty('inconclusive', 'Could not snapshot the test code', run.logFile, run.dashboardFile);
   }
   if (snapshot.tree !== initialSnapshot.tree) return empty('inconclusive', 'Test code changed during the run', run.logFile, run.dashboardFile);
-  const classified = classifyReport(report, { cwd, specFile: safeSpec, requirements: brief.requirements });
-  if (run.exitCode !== 0 && !classified.tests.some((fact) => fact.status === 'failed' || fact.status === 'timedOut')) {
+  const classified = classifyReport(report, { cwd, specFile: safeSpec, requirements: brief.requirements, testDataOnly: selectedEnvironment.testDataOnly, secrets: requiredSecrets(cwd, profile, env) });
+  if (run.exitCode !== 0 && !classified.kind && !classified.tests.some((fact) => fact.status === 'failed' || fact.status === 'timedOut')) {
     return empty('inconclusive', `Playwright exited with code ${run.exitCode}`, run.logFile, run.dashboardFile);
   }
   const reportProblem = playwrightProblem(run, report, classified, { allowNonZero: true });
-  if (reportProblem) return empty('inconclusive', reportProblem, run.logFile, run.dashboardFile);
+  if (reportProblem) return { ...empty('inconclusive', reportProblem, run.logFile, run.dashboardFile), kind: classified.kind, failure: classified.failure };
   const matched = comparison(evidence.red.tests || [], classified.tests);
   if (!matched.ok) return empty('inconclusive', `Verification must use the same tests: ${matched.details.join('; ')}`, run.logFile, run.dashboardFile);
   const gaps = [...new Set(classified.tests.filter((fact) => fact.outcome === 'gap').map((fact) => fact.requirement).filter(Boolean))];
   if (classified.tests.some((fact) => fact.outcome === 'gap' && !['passed', 'skipped'].includes(fact.status))) {
     return empty('inconclusive', 'A gap test has no conclusive result', run.logFile, run.dashboardFile);
   }
+  const commit = commitOf(cwd);
+  const uncommitted = splitUncommitted(uncommittedFiles({ cwd, tree: snapshot.tree, commit, profile, specFile: safeSpec }), report, { cwd, specFile: safeSpec });
   const failures = classified.tests.filter((fact) => fact.status !== 'passed' && !(fact.outcome === 'gap' && fact.status === 'skipped')).map(safeFailure);
-  if (failures.length) return { ...empty('failed', null, run.logFile, run.dashboardFile), gaps, failures };
-  const files = snapshot.tree === evidence.red.snapshot ? [] : changedFiles({ cwd, from: evidence.red.snapshot, to: snapshot.tree });
+  if (failures.length) return { ...empty('failed', null, run.logFile, run.dashboardFile), ...uncommitted, gaps, failures };
+  const files = sameTestCode ? [] : changedFiles({ cwd, from: evidence.red.snapshot, to: snapshot.tree });
   const source = readFileSync(resolve(cwd, safeSpec), 'utf8');
   const expectedChanged = expectedStepChanges(evidence.red.expectedSteps || [], expectedSteps(source));
   const specDiff = files.includes(safeSpec) ? diffOf({ cwd, from: evidence.red.snapshot, to: snapshot.tree, path: safeSpec }) : '';
-  if (files.length && !accept) return { ...empty('needs-acceptance', null, run.logFile, run.dashboardFile), gaps, changedFiles: files, expectedStepsChanged: expectedChanged, specDiff };
+  if (files.length && !accept) return { ...empty('needs-acceptance', null, run.logFile, run.dashboardFile), ...uncommitted, gaps, changedFiles: files, expectedStepsChanged: expectedChanged, specDiff };
   const result = files.length ? 'green-on-changed-test-code' : gaps.length ? 'green-with-gaps' : 'green';
   const green = {
     environment: selectedEnvironment.name,
     effectiveBaseUrl: probe.effectiveBaseUrl,
     date: new Date().toISOString(),
-    commit: commitOf(cwd),
-    build: selectedEnvironment.startedByPlaywright ? commitOf(cwd) || 'unknown' : 'unknown',
+    commit,
+    build: selectedEnvironment.startedByPlaywright ? commit || 'unknown' : 'unknown',
     snapshot: snapshot.tree,
+    ...uncommitted,
     result,
     gaps,
     changedFiles: files,
@@ -184,7 +196,7 @@ async function verifyUnlocked({ cwd = process.cwd(), spec, accept = false, fix, 
   updateSnapshotRef({ cwd, snapshot });
   evidence.green = green;
   writeEvidence(dir, evidence);
-  return { ...empty(result, null, run.logFile, run.dashboardFile), gaps, changedFiles: files, expectedStepsChanged: expectedChanged, specDiff, causeCheck: green.causeCheck };
+  return { ...empty(result, null, run.logFile, run.dashboardFile), ...uncommitted, gaps, changedFiles: files, expectedStepsChanged: expectedChanged, specDiff, causeCheck: green.causeCheck };
 }
 
 export async function verify(args) {
@@ -202,9 +214,11 @@ export async function main(argv = process.argv.slice(2)) {
     const parsed = argsOf(argv);
     const result = await verify(parsed);
     process.stdout.write(`${JSON.stringify(result)}\n`);
+    recordStage('verify', { ...result, specFile: resolvedSpec(process.cwd(), parsed.spec, process.env) });
     if (!['green', 'green-with-gaps', 'green-on-changed-test-code'].includes(result.result)) process.exitCode = 1;
   } catch (error) {
     process.stdout.write(`${JSON.stringify(empty('inconclusive', error.message))}\n`);
+    recordStage('verify', { problem: error.message });
     process.exitCode = 1;
   }
 }

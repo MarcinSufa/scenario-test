@@ -65,13 +65,31 @@ test('a nonzero probe exit removes its raw page result', async () => {
   const result = await probe({ cwd: fx.dir, profile: { ...profile, runCommand: command }, environment: 'local', route: 'cart', env: fx.env });
   assert.equal(result.ok, false);
   assert.equal(result.kind, 'inconclusive');
+  assert.equal(result.failure, null);
   assert.equal(existsSync(join(dirname(result.logFile), `${basename(result.logFile, '.log')}.json`)), false);
 });
 
 test('a failed login project is a dependency problem', async () => {
-  const result = await probe({ cwd: fx.dir, profile, environment: 'local', extraEnv: { FIXTURE_LOGIN: 'fail' }, env: fx.env });
+  const result = await probe({ cwd: fx.dir, profile, environment: 'local', extraEnv: { FIXTURE_LOGIN: 'fail', FIXTURE_USER: 'fixture-user-value' }, env: fx.env });
   assert.equal(result.ok, false);
   assert.equal(result.kind, 'dependency-failed');
+  assert.equal(result.failure.project, 'setup');
+  assert.equal(result.failure.file, 'tests/auth.setup.ts');
+  assert.equal(result.failure.title, 'authenticate');
+  assert.equal(result.failure.status, 'failed');
+  assert.match(result.failure.location, /^tests\/auth\.setup\.ts:\d+$/);
+  assert.equal(result.failure.message, 'Error: fixture login failed for [masked]');
+  assert.doesNotMatch(JSON.stringify(result), /fixture-user-value/);
+});
+
+test('a timing out login project is reported as a dependency failure', async () => {
+  const result = await probe({ cwd: fx.dir, profile, environment: 'local', extraEnv: { FIXTURE_LOGIN: 'timeout' }, env: fx.env });
+  assert.equal(result.ok, false);
+  assert.equal(result.kind, 'dependency-failed');
+  assert.equal(result.failure.project, 'setup');
+  assert.equal(result.failure.title, 'authenticate');
+  assert.equal(result.failure.status, 'timedOut');
+  assert.match(result.failure.message, /timeout/i);
 });
 
 test('the probe spec is gone afterwards, also when the run fails', async () => {
@@ -117,5 +135,32 @@ test('a route gives the accessibility tree of that page', { skip: !process.env.S
     assert.ok(existsSync(result.snapshotFile));
   } finally {
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test('a route on a Playwright without ariaSnapshot says which version is needed', async () => {
+  const old = copyFixture();
+  try {
+    writeFileSync(join(old.dir, 'playwright.config.ts'), `import { chromium, defineConfig } from '@playwright/test';
+const browserType = Object.getPrototypeOf(chromium);
+const launch = browserType.launch;
+browserType.launch = async function (...args) {
+  const browser = await launch.apply(this, args);
+  const page = await browser.newPage();
+  delete Object.getPrototypeOf(page.locator('body')).ariaSnapshot;
+  await page.close();
+  return browser;
+};
+export default defineConfig({ testDir: './tests', use: { baseURL: process.env.FIXTURE_BASE_URL }, projects: [{ name: 'main' }] });
+`);
+    const result = await probe({ cwd: old.dir, profile, environment: 'local', route: 'cart', env: old.env });
+    assert.equal(result.ok, false);
+    assert.equal(result.kind, 'route-unsupported');
+    assert.equal(result.problem, '--route needs Playwright 1.49 or newer');
+    assert.equal(result.snapshotFile, null);
+    assert.equal(existsSync(join(dirname(result.logFile), `${basename(result.logFile, '.log')}.json`)), false);
+    assert.equal(existsSync(join(old.dir, profile.probePath)), false);
+  } finally {
+    old.cleanup();
   }
 });

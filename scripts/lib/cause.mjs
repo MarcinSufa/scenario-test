@@ -30,6 +30,10 @@ function location(value, cwd) {
   return { file: inside.split(sep).join('/'), line };
 }
 
+export function causesMissing(red) {
+  return red.tests.filter((fact) => PROVED.includes(fact.outcome) && !(red.causes ?? []).some((cause) => cause.test === fact.title && cause.project === (fact.project || null))).map((fact) => fact.title);
+}
+
 export function validateCause(input, { tests, cwd }) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('The cause must be one JSON object');
   const unknown = Object.keys(input).filter((key) => !FIELDS.includes(key));
@@ -58,15 +62,20 @@ function esc(value) {
 }
 
 function causeTab(id, cause) {
-  return `<button type="button" role="tab" class="tab" id="${id}-tab-cause" aria-controls="${id}-cause" aria-selected="false" tabindex="-1">Likely cause<span class="tab__meta">Hypothesis, ${esc(cause.confidence)} confidence</span></button>`;
+  return `<button type="button" role="tab" class="tab" id="${id}-tab-cause" aria-controls="${id}-cause" aria-selected="false" tabindex="-1">Likely cause<span class="tab__meta">Hypothesis, ${esc(cause.confidence)} confidence${cause.writtenAfterFix ? ', not independent' : ''}</span></button>`;
+}
+
+function causeLead(cause) {
+  if (cause.writtenAfterFix) return 'A hypothesis that is not independent: the app code had already changed when it was written.';
+  const commit = cause.commit ? ` at commit <code>${esc(cause.commit.slice(0, 10))}</code>` : '';
+  return `A hypothesis written after the red run from the failing step and the app code${commit}.`;
 }
 
 function causePanel(id, cause) {
-  const commit = cause.commit ? ` at commit <code>${esc(cause.commit.slice(0, 10))}</code>` : '';
   return `
     <div class="tabs__panel cause" role="tabpanel" id="${id}-cause" aria-labelledby="${id}-tab-cause">
       <h3 class="h3 tabs__ph">Likely cause</h3>
-      <p class="fix__lead">A hypothesis written after the red run from the failing step and the app code${commit}. Nobody has checked it yet.</p>
+      <p class="fix__lead">${causeLead(cause)} Nobody has checked it yet.</p>
       <p>${esc(cause.summary)}</p>
       <h4>Where to look</h4>
       <ul>${cause.locations.map((item) => `<li><code>${esc(item.file)}:${item.line}</code></li>`).join('')}</ul>

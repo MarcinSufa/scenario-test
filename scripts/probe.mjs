@@ -2,27 +2,17 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { evidenceDir, environmentOf, homeDir, repoSlug, loadProfile, assertSafeRelativePath } from './lib/context.mjs';
+import { evidenceDir, environmentOf, homeDir, repoSlug, loadProfile, assertSafeRelativePath, requiredSecrets, skippedSetup } from './lib/context.mjs';
+import { classifyReport } from './lib/classify.mjs';
+import { recordStage } from './lib/outcome.mjs';
 import { runPlaywright, timestamp } from './lib/playwright-run.mjs';
 import { PROBE_MARKER, probeOwnershipPath } from './preflight.mjs';
-
-function allTests(report) {
-  const tests = [];
-  function visit(suites) {
-    for (const suite of suites || []) {
-      for (const spec of suite.specs || []) tests.push(spec);
-      visit(suite.suites);
-    }
-  }
-  visit(report?.suites);
-  return tests;
-}
 
 function baseUrlKey(value) {
   return value.endsWith('/') ? value.slice(0, -1) : value;
 }
 
-function lastProbePath(cwd, environment, env) {
+export function lastProbePath(cwd, environment, env) {
   const safeEnvironment = assertSafeRelativePath(environment);
   return join(homeDir(env), 'evidence', repoSlug(cwd), '_probe', `last-${safeEnvironment}.json`);
 }
@@ -35,28 +25,17 @@ function runDate(outDir) {
   return date;
 }
 
-function failedOutsideProbe(report, cwd, probePath) {
-  return allTests(report).some((spec) => {
-    if (spec.file && resolve(cwd, spec.file) === probePath) return false;
-    return (spec.tests || []).some((item) => (item.results || []).some((result) => result.status === 'failed'));
-  });
-}
-
-function probeWithoutResult(report, cwd, probePath) {
-  return allTests(report).some((spec) => spec.file && resolve(cwd, spec.file) === probePath && (spec.tests || []).some((item) => !Array.isArray(item.results) || item.results.length === 0));
-}
-
 function probeOutputPath(outDir, date) {
   return join(outDir, `probe-${timestamp(date)}.json`);
 }
 
-function emptyResult(kind, expectedBaseUrl, logFile = null) {
-  return { ok: false, kind, effectiveBaseUrl: null, expectedBaseUrl, snapshot: null, snapshotFile: null, logFile };
+function emptyResult(kind, expectedBaseUrl, logFile = null, failure = null) {
+  return { ok: false, kind, effectiveBaseUrl: null, expectedBaseUrl, snapshot: null, snapshotFile: null, logFile, failure };
 }
 
-export function readLastProbe(cwd, environment, env = process.env) {
+export function readProbeRecord(path) {
   try {
-    const value = JSON.parse(readFileSync(lastProbePath(cwd, environment, env), 'utf8'));
+    const value = JSON.parse(readFileSync(path, 'utf8'));
     if (typeof value.effectiveBaseUrl !== 'string' || typeof value.at !== 'string' || Number.isNaN(Date.parse(value.at))) return null;
     return { effectiveBaseUrl: value.effectiveBaseUrl, at: value.at };
   } catch {
@@ -64,7 +43,12 @@ export function readLastProbe(cwd, environment, env = process.env) {
   }
 }
 
-export async function probe({ cwd, profile, environment, route = null, env = process.env, extraEnv = {} }) {
+export function readLastProbe(cwd, environment, env = process.env) {
+  try { return readProbeRecord(lastProbePath(cwd, environment, env)); } catch { return null; }
+}
+
+export async function probe({ cwd, profile, environment, route = null, withSetup = [], env = process.env, extraEnv = {} }) {
+  const skipSetup = skippedSetup(profile, withSetup);
   const selectedEnvironment = environmentOf(profile, environment);
   const expectedBaseUrl = selectedEnvironment.baseUrl;
   if (route !== null && !selectedEnvironment.testDataOnly) return emptyResult('snapshot-refused', expectedBaseUrl);
@@ -90,12 +74,14 @@ export async function probe({ cwd, profile, environment, route = null, env = pro
     "import { writeFileSync } from 'node:fs';",
     `test('scenario-test probe', async ({ ${pageFixture}baseURL }) => {`,
     '  let snapshot = null;',
+    '  const writeResult = (result) => writeFileSync(process.env.SCENARIO_TEST_PROBE_OUT, JSON.stringify({ baseURL: baseURL ?? null, ...result }));',
     '  if (process.env.SCENARIO_TEST_PROBE_ROUTE) {',
+    "    if (typeof page.locator('body').ariaSnapshot !== 'function') return writeResult({ routeUnsupported: true });",
     '    await page.goto(process.env.SCENARIO_TEST_PROBE_ROUTE);',
     "    await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => {});",
     "    snapshot = await page.locator('body').ariaSnapshot();",
     '  }',
-    '  writeFileSync(process.env.SCENARIO_TEST_PROBE_OUT, JSON.stringify({ baseURL: baseURL ?? null, snapshot }));',
+    '  writeResult({ snapshot });',
     '});',
   ].join('\n');
 
@@ -123,17 +109,16 @@ export async function probe({ cwd, profile, environment, route = null, env = pro
       },
       env,
       now: date,
+      skipSetup,
     });
 
     if (!existsSync(resultPath)) {
-      let report = null;
-      if (existsSync(run.reportFile)) {
-        try {
-          report = JSON.parse(readFileSync(run.reportFile, 'utf8'));
-        } catch {}
-      }
-      const kind = report && (failedOutsideProbe(report, cwd, specPath) || probeWithoutResult(report, cwd, specPath)) ? 'dependency-failed' : 'not-run';
-      return emptyResult(kind, expectedBaseUrl, run.logFile);
+      let classified = null;
+      try {
+        const report = JSON.parse(readFileSync(run.reportFile, 'utf8'));
+        classified = classifyReport(report, { cwd, specFile: spec, requirements: [], testDataOnly: selectedEnvironment.testDataOnly, secrets: requiredSecrets(cwd, profile, env) });
+      } catch {}
+      return emptyResult(classified?.kind ?? 'not-run', expectedBaseUrl, run.logFile, classified?.failure);
     }
 
     let output;
@@ -147,8 +132,10 @@ export async function probe({ cwd, profile, environment, route = null, env = pro
     if (effectiveBaseUrl === null) return emptyResult('not-run', expectedBaseUrl, run.logFile);
     if (baseUrlKey(effectiveBaseUrl) !== baseUrlKey(expectedBaseUrl)) {
       unlinkSync(resultPath);
-      return { ok: false, kind: 'base-url-mismatch', effectiveBaseUrl, expectedBaseUrl, snapshot: null, snapshotFile: null, logFile: run.logFile };
+      return { ...emptyResult('base-url-mismatch', expectedBaseUrl, run.logFile), effectiveBaseUrl };
     }
+
+    if (output.routeUnsupported) return { ...emptyResult('route-unsupported', expectedBaseUrl, run.logFile), effectiveBaseUrl, problem: '--route needs Playwright 1.49 or newer' };
 
     let snapshot = null;
     let snapshotFile = null;
@@ -180,15 +167,19 @@ async function main() {
   const args = process.argv.slice(2);
   let environment;
   let route = null;
+  const withSetup = [];
   for (let index = 0; index < args.length; index += 1) {
     if (args[index] === '--env' && args[index + 1]) environment = args[++index];
     else if (args[index] === '--route' && args[index + 1]) route = args[++index];
+    else if (args[index] === '--with-setup' && args[index + 1]) withSetup.push(args[++index]);
     else throw new Error(`Unknown argument: ${args[index]}`);
   }
   const cwd = process.cwd();
   const { profile } = loadProfile(cwd);
-  const result = await probe({ cwd, profile, environment: environment || profile.redEnvironment, route });
+  const result = await probe({ cwd, profile, environment: environment || profile.redEnvironment, route, withSetup });
   process.stdout.write(`${JSON.stringify(result)}\n`);
+  const { snapshot, ...recorded } = result;
+  recordStage('probe', recorded);
   if (!result.ok) process.exitCode = 1;
 }
 
@@ -197,6 +188,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     await main();
   } catch (error) {
     process.stderr.write(`${JSON.stringify({ ok: false, error: error.message })}\n`);
+    recordStage('probe', { problem: error.message });
     process.exitCode = 1;
   }
 }

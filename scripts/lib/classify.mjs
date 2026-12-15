@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { isAbsolute, resolve } from 'node:path';
+import { isAbsolute, relative, resolve } from 'node:path';
+import { maskCredentials } from './privacy.mjs';
 
 const ANSI_ESCAPE = /\u001b\[[0-?]*[ -/]*[@-~]/g;
 
@@ -37,6 +38,57 @@ function collectSpecs(suites, result = []) {
   return result;
 }
 
+function projectsOf(specs) {
+  return specs.flatMap((spec) => (spec.tests || []).map((testCase) => testCase.projectName));
+}
+
+function partitionSpecs(report, { cwd, specFile }) {
+  const rootDir = report.config?.rootDir || process.cwd();
+  const wanted = resolve(cwd, specFile);
+  const specs = collectSpecs(report.suites).map((spec) => ({ ...spec, path: resolve(rootDir, normalizeFile(spec.file)) }));
+  const own = specs.filter((spec) => spec.path === wanted);
+  return { own, others: specs.filter((spec) => spec.path !== wanted), ownProjects: new Set(projectsOf(own)) };
+}
+
+export function setupFailure(report, { cwd, specFile, testDataOnly = false, secrets = {} }) {
+  const { others, ownProjects } = partitionSpecs(report, { cwd, specFile });
+  const fromCwd = (path) => normalizeFile(relative(cwd, path));
+  for (const spec of others) {
+    for (const testCase of spec.tests || []) {
+      const result = testCase.results?.at(-1);
+      if (!['failed', 'timedOut'].includes(result?.status) || ownProjects.has(testCase.projectName)) continue;
+      const { message, location } = result.error || {};
+      const errorFile = location ? fromCwd(location.file) : null;
+      const firstLine = testDataOnly && message
+        ? maskCredentials(message.replace(ANSI_ESCAPE, ''), secrets).text.split(/[\r\n]+/).find((line) => line.trim())
+        : null;
+      return {
+        project: testCase.projectName,
+        file: fromCwd(spec.path),
+        title: maskCredentials(spec.title, secrets).text,
+        status: result.status,
+        location: errorFile && !isAbsolute(errorFile) && !/^\.\.(?:\/|$)/.test(errorFile) ? `${errorFile}:${location.line}` : null,
+        ...(firstLine ? { message: firstLine } : {}),
+      };
+    }
+  }
+  return null;
+}
+
+export function stoppedBySetup(report, options) {
+  const ownTests = partitionSpecs(report, options).own.flatMap((spec) => spec.tests || []);
+  return ownTests.length > 0 && ownTests.every((testCase) => !testCase.results?.length) && setupFailure(report, options) !== null;
+}
+
+export function splitUncommitted(files, report, { cwd, specFile }) {
+  const { others, ownProjects } = partitionSpecs(report, { cwd, specFile });
+  const ran = (testCase) => testCase.results?.some((result) => result.status !== 'skipped');
+  const setup = new Set(others
+    .filter((spec) => spec.tests?.some((testCase) => !ownProjects.has(testCase.projectName) && ran(testCase)))
+    .map((spec) => normalizeFile(relative(cwd, spec.path))));
+  return { modifiedSetup: files.filter((file) => setup.has(file)), uncommittedTestFiles: files.filter((file) => !setup.has(file)) };
+}
+
 function annotationValue(annotations, type) {
   return (annotations || []).find((annotation) => annotation.type === type)?.description ?? null;
 }
@@ -71,9 +123,10 @@ function kindOfStep(path) {
   return 'other';
 }
 
-function factFor(spec, testCase, requirementById) {
+function factFor(spec, testCase, requirementById, secrets) {
   const requirement = annotationValue(testCase.annotations, 'requirement');
   const isGap = (testCase.annotations || []).some((annotation) => annotation.type === 'gap');
+  const simulated = (testCase.annotations || []).filter((annotation) => annotation.type === 'simulated' && annotation.description).map((annotation) => maskCredentials(annotation.description, secrets).text);
   const results = testCase.results || [];
   const result = results.at(-1);
   const base = {
@@ -86,6 +139,7 @@ function factFor(spec, testCase, requirementById) {
     stepTitle: null,
     stepKind: null,
     message: null,
+    ...(simulated.length ? { simulated } : {}),
   };
   if (isGap) return { ...base, outcome: 'gap' };
 
@@ -110,7 +164,12 @@ function factFor(spec, testCase, requirementById) {
   const fact = { ...base, stepTitle, stepKind, message, errorHash: confirmationErrorHash({ message: rawMessage }) };
   if (status === 'passed') return { ...fact, outcome: 'already-holds', message: null };
   if (status !== 'failed' && status !== 'timedOut') return { ...fact, outcome: 'test-bug' };
-  if (status === 'failed' && stepKind === 'expected' && matchesActual(receivedValueOf(message || ''), requirementById.get(requirement)?.actual)) {
+  const decidingError = failure?.error ?? { message: rawMessage };
+  const location = decidingError.location ?? resultErrors.find((error) => sameError(decidingError, error))?.location;
+  if (location && resolve(location.file) === spec.path) fact.errorLine = location.line;
+  const stated = requirementById.get(requirement);
+  if (status === 'failed' && stepKind === 'expected' && matchesActual(receivedValueOf(message || ''), stated?.actual)) {
+    if (stated.actualSource === 'derived') return { ...fact, outcome: 'red-unconfirmed', derivedActual: { value: stated.actual, reasoning: stated.actualReasoning } };
     return { ...fact, outcome: 'red-matches-ticket' };
   }
   if ((status === 'failed' || status === 'timedOut') && stepKind !== 'expected' && stepKind !== 'new' && isEnvironmentFailure(message || '')) {
@@ -120,38 +179,31 @@ function factFor(spec, testCase, requirementById) {
   return { ...fact, outcome: 'test-bug' };
 }
 
-export function classifyReport(report, { cwd = process.cwd(), specFile, requirements }) {
+export function classifyReport(report, { cwd = process.cwd(), specFile, requirements, testDataOnly = false, secrets = {} }) {
   const runErrors = report.errors || [];
-  const problem = runErrors.length ? `Run level error: ${runErrors.map((error) => error.message || String(error)).join('; ')}` : null;
+  const runProblem = runErrors.length ? `Run level error: ${runErrors.map((error) => error.message || String(error)).join('; ')}` : null;
   const requirementById = new Map(requirements.map((requirement) => [requirement.id, requirement]));
-  const rootDir = report.config?.rootDir || process.cwd();
-  const wantedAbsolute = normalizeFile(resolve(cwd, specFile));
-  const allSpecs = collectSpecs(report.suites);
-  const matches = (file) => {
-    const normalized = normalizeFile(file);
-    const absolute = isAbsolute(normalized) ? normalized : resolve(rootDir, normalized);
-    return normalizeFile(absolute) === wantedAbsolute;
-  };
-  const otherFiles = [...new Set(allSpecs.filter((spec) => {
-    if (!spec.file || matches(spec.file)) return false;
-    const projects = (spec.tests || []).map((testCase) => testCase.projectName).filter(Boolean);
-    const selected = new Set(allSpecs.filter((item) => matches(item.file)).flatMap((item) => (item.tests || []).map((testCase) => testCase.projectName).filter(Boolean)));
-    return projects.some((name) => selected.has(name));
-  }).map((spec) => normalizeFile(spec.file)))];
-  const specs = allSpecs.filter((spec) => matches(spec.file));
+  const { own: specs, others, ownProjects } = partitionSpecs(report, { cwd, specFile });
+  const otherFiles = [...new Set(others.filter((spec) => spec.file && projectsOf([spec]).some((name) => name && ownProjects.has(name))).map((spec) => normalizeFile(spec.file)))];
   const tests = [];
   let missingResult = null;
   for (const spec of specs) {
     for (const testCase of spec.tests || []) {
-      const fact = factFor(spec, testCase, requirementById);
+      const fact = factFor(spec, testCase, requirementById, secrets);
       tests.push(fact);
       if (fact.outcome !== 'gap' && (!testCase.results?.length || fact.status === 'skipped' || fact.status === 'interrupted')) {
         missingResult ??= spec.title;
       }
     }
   }
+  const blockingProblem = runProblem || (otherFiles.length ? `Playwright ran other spec files: ${otherFiles.join(', ')}` : null);
+  const failure = !blockingProblem && missingResult ? setupFailure(report, { cwd, specFile, testDataOnly, secrets }) : null;
   return {
-    problem: problem || (otherFiles.length ? `Playwright ran other spec files: ${otherFiles.join(', ')}` : null) || (missingResult ? `Test has no conclusive result: ${missingResult}` : null),
+    problem: blockingProblem
+      || (failure ? `Setup project "${failure.project}" failed at "${failure.title}"` : null)
+      || (missingResult ? `Test has no conclusive result: ${missingResult}` : null),
+    kind: failure ? 'dependency-failed' : null,
+    failure,
     tests,
   };
 }

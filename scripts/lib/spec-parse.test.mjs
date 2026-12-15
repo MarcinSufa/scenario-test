@@ -96,3 +96,39 @@ test('expectedSteps hash is unchanged by a trailing comma', () => {
   });`;
   assert.deepEqual(expectedSteps(withComma), expectedSteps(withoutComma));
 });
+
+test('a classic function is a test or step body, also when the body contains arrow functions', () => {
+  const source = `test('R1 total', { tag: '@x' }, async function ({ page }, testInfo) {
+    await test.step('expected: total', function () { expect([1].map((n) => { return n; })).toEqual([1]); });
+  });
+  test('named', async function named({ page } = {}): Promise<void> { expect(2).toBe(2); });
+  test('empty', async function () {});`;
+  const [total, named, empty] = testCalls(source);
+  assert.equal(total.bodyIsEmpty, false);
+  const [step] = stepsOf(total.body);
+  assert.equal(step.title, 'expected: total');
+  assert.match(step.body, /^ expect\(\[1\][\s\S]*toEqual\(\[1\]\); $/);
+  assert.equal(named.body, ' expect(2).toBe(2); ');
+  assert.equal(empty.bodyIsEmpty, true);
+});
+
+test('an arrow body that contains a classic function is read whole', () => {
+  const [call] = testCalls("test('x', async () => { const f = function () { return 1; }; expect(f()).toBe(1); });");
+  assert.match(call.body, /^ const f[\s\S]*toBe\(1\); $/);
+});
+
+test('annotation fields are read in either order', () => {
+  const read = (annotation) => testCalls(`test('x', { annotation: ${annotation} }, async () => {});`)[0];
+  assert.equal(read("{ type: 'requirement', description: 'R1' }").requirement, 'R1');
+  assert.equal(read("{ description: 'R1', type: 'requirement' }").requirement, 'R1');
+  const both = read("[\n  { description: 'no mailbox, yet', type: 'gap' },\n  { description: \"R2\", type: \"requirement\", },\n]");
+  assert.equal(both.requirement, 'R2');
+  assert.equal(both.gapReason, 'no mailbox, yet');
+});
+
+test('annotation fields are not mixed between objects or read from inside a string', () => {
+  const read = (annotation) => testCalls(`test('x', { annotation: ${annotation} }, async () => {});`)[0];
+  assert.equal(read("[{ type: 'requirement' }, { type: 'gap', description: 'later' }]").requirement, null);
+  assert.equal(read("{ type: 'issue', description: \"type: 'requirement', description: 'R9'\" }").requirement, null);
+  assert.equal(read("{ description: 'can\\'t read {mail}', type: 'gap' }").gapReason, "can't read {mail}");
+});

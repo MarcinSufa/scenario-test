@@ -71,6 +71,15 @@ test('expect.soft and expect.poll count as an expect', () => {
   const source = expectedBodyOfR4('await expect.soft(app.emptyMessage).toBeTruthy(); await expect.poll(() => true).toBe(true);');
   assert.deepEqual(rules(source), []);
 });
+
+test('simulated annotations require a non-empty description and route calls require the annotation', () => {
+  const missingDescription = VALID.replace("{ type: 'requirement', description: 'R1' }", "{ type: 'requirement', description: 'R1' }, { type: 'simulated' }");
+  assert.ok(checkSpec(missingDescription, { requirements: R }).violations.some(({ rule }) => rule === 'simulated-description'));
+  const routeWithoutAnnotation = insideR1("await page.route('**/shipping', route => route.continue());");
+  assert.ok(checkSpec(routeWithoutAnnotation, { requirements: R }).warnings.some(({ rule }) => rule === 'route-without-simulated'));
+  const annotated = routeWithoutAnnotation.replace("{ type: 'requirement', description: 'R1' }", "{ type: 'requirement', description: 'R1' }, { type: 'simulated', description: 'change the shipping response' }");
+  assert.ok(!checkSpec(annotated, { requirements: R }).warnings.some(({ rule }) => rule === 'route-without-simulated'));
+});
 test('the CLI names a secret variable and never prints its value', () => {
   const fx = copyFixture();
   try {

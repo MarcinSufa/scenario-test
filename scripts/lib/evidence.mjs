@@ -1,13 +1,24 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { skippedSetup } from './context.mjs';
 
 const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
+
+export const isReasoning = (value) => typeof value === 'string' && Boolean(value.trim()) && value.length <= 300 && !/[\r\n]/.test(value) && !EMAIL.test(value);
 
 export function validateBrief(value) {
   const problems = [];
   if (!value || typeof value !== 'object' || Array.isArray(value)) return ['brief must be an object'];
   if (value.reference !== null && typeof value.reference !== 'string') problems.push('reference must be a string or null');
   if (!['bug', 'feature', 'scenario'].includes(value.kind)) problems.push('kind must be bug, feature or scenario');
+  const { needsSetup = [] } = value;
+  if (!Array.isArray(needsSetup) || needsSetup.some((name) => typeof name !== 'string' || !name) || new Set(needsSetup).size !== needsSetup.length) problems.push('needsSetup must be an array of unique non-empty strings');
+  for (const field of ['assumptions', 'questions']) {
+    const items = value[field];
+    if (items === undefined) continue;
+    if (!Array.isArray(items) || items.some((item) => typeof item !== 'string' || !item.trim() || item.length > 300)) problems.push(`${field} must be an array of non-empty strings of at most 300 characters`);
+    else if (items.some((item) => EMAIL.test(item))) problems.push(`${field} must not contain an e-mail address`);
+  }
   if (!Array.isArray(value.requirements)) return [...problems, 'requirements must be an array'];
   const ids = new Set();
   value.requirements.forEach((requirement, index) => {
@@ -22,6 +33,12 @@ export function validateBrief(value) {
     if (typeof requirement.text !== 'string' || requirement.text.length > 200 || /[\r\n]/.test(requirement.text)) problems.push(`${prefix} text must be one line of at most 200 characters`);
     if (requirement.actual !== undefined && typeof requirement.actual !== 'string') problems.push(`${prefix} actual must be a string when provided`);
     if (EMAIL.test(requirement.text || '') || (typeof requirement.actual === 'string' && EMAIL.test(requirement.actual))) problems.push(`${prefix} text and actual must not contain an e-mail address`);
+    const { actual, actualSource, actualReasoning } = requirement;
+    if (actualSource !== undefined && !['ticket', 'derived'].includes(actualSource)) problems.push(`${prefix} actualSource must be ticket or derived`);
+    if (actualSource === 'derived') {
+      if (typeof actual !== 'string') problems.push(`${prefix} a derived actual must be a string`);
+      if (!isReasoning(actualReasoning)) problems.push(`${prefix} actualReasoning must be one non-empty line of at most 300 characters without an e-mail address`);
+    } else if (actualReasoning !== undefined) problems.push(`${prefix} actualReasoning needs actualSource "derived"`);
   });
   return problems;
 }
@@ -46,9 +63,10 @@ export function assertEvidenceSpec(dir, spec) {
   }
 }
 
-export function writeRequirements(dir, brief, { replace = false } = {}) {
+export function writeRequirements(dir, brief, { replace = false, profile = {} } = {}) {
   const problems = validateBrief(brief);
   if (problems.length) throw new Error(problems.join('; '));
+  skippedSetup(profile, brief.needsSetup);
   const evidence = readEvidence(dir);
   if (evidence?.red && !replace) throw new Error('Requirements cannot be changed after a red run without --replace');
   if (evidence?.red && replace) {
@@ -99,6 +117,24 @@ function redLine(fact, requirement, kind) {
   return `- ${requirement.id} proved red at "${fact?.stepTitle || fact?.title || 'unknown step'}" (${confirm})`;
 }
 
+function derivedNote(fact) {
+  return fact?.derivedActual ? `; derived actual "${fact.derivedActual.value}": ${fact.derivedActual.reasoning}` : '';
+}
+
+function uncommittedLines(run, label) {
+  return [
+    ...(run?.modifiedSetup?.length ? [`Uncommitted setup files in the ${label} run: ${run.modifiedSetup.join(', ')}`] : []),
+    ...(run?.uncommittedTestFiles?.length ? [`Other uncommitted test files in the ${label} run: ${run.uncommittedTestFiles.join(', ')}`] : []),
+  ];
+}
+
+function causeLine(cause, tests) {
+  const fact = tests.find((item) => item.title === cause.test && (item.project || null) === cause.project);
+  const independence = cause.writtenAfterFix ? ', not independent' : '';
+  const places = cause.locations.map(({ file, line }) => `${file}:${line}`).join(', ');
+  return `Likely cause of ${fact?.requirement || cause.test} (hypothesis, ${cause.confidence} confidence${independence}): ${cause.summary} See ${places}`;
+}
+
 export function prBlock(evidence) {
   const red = evidence.red;
   const lines = [
@@ -107,14 +143,18 @@ export function prBlock(evidence) {
     `Spec: ${evidence.specFile}`,
     `Red run: ${red ? `${red.date.slice(0, 10)}, environment ${red.environment}, commit ${red.commit ? red.commit.slice(0, 7) : 'unknown'}` : 'not yet'}`,
   ];
+  if (red?.skippedSetup?.length) lines.push(`Optional setup left out: ${red.skippedSetup.join(', ')}`);
   for (const requirement of evidence.requirements || []) {
     const fact = redFactFor(requirement, red?.tests);
-    if (requirement.outcome === 'proved-red') lines.push(redLine(fact, requirement, evidence.kind));
+    if (requirement.outcome === 'proved-red') lines.push(redLine(fact, requirement, evidence.kind) + derivedNote(fact));
     else if (requirement.outcome === 'already-holds') lines.push(`- ${requirement.id} already holds`);
     else if (requirement.outcome === 'gap') lines.push(`- ${requirement.id} not covered${fact?.gapReason ? `: ${fact.gapReason}` : ''}`);
     else if (requirement.outcome === 'test-bug') lines.push(`- ${requirement.id} has a test bug`);
-    else lines.push(`- ${requirement.id} unconfirmed${fact?.stepTitle ? ` at "${fact.stepTitle}"` : ''}`);
+    else lines.push(`- ${requirement.id} unconfirmed${fact?.stepTitle ? ` at "${fact.stepTitle}"` : ''}${derivedNote(fact)}`);
   }
+  lines.push(...(red?.causes || []).map((cause) => causeLine(cause, red.tests)));
+  lines.push(...uncommittedLines(red, 'red'));
+  lines.push(...new Set((red?.tests || []).flatMap((fact) => (fact.simulated || []).map((description) => `Simulated input in ${fact.requirement || fact.title}: ${description}`))));
   if (!evidence.green) lines.push('Green run: not yet');
   else {
     const green = evidence.green;
@@ -122,6 +162,7 @@ export function prBlock(evidence) {
       : green.result === 'green-on-changed-test-code' ? 'green on changed test code'
         : 'green';
     lines.push('Green run: ' + green.date.slice(0, 10) + ', environment ' + green.environment + ', commit ' + (green.commit ? green.commit.slice(0, 7) : 'unknown') + ', ' + result);
+    lines.push(...uncommittedLines(green, 'green'));
   }
-  return lines.join('\n');
+  return lines.map((line) => line.replace(/\s*[\r\n]\s*/g, ' ')).join('\n');
 }

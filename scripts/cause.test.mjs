@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copyFixture } from './__fixtures__/copy-fixture.mjs';
@@ -82,6 +82,7 @@ test.describe('cart', () => {
 test('a likely cause for a proved red test lands in the evidence and as a tab on its dashboard card', () => {
   const result = writeCause(cause());
   assert.equal(result.status, 0, result.stderr);
+  assert.equal(lastJson(result).writtenAfterFix, false);
   const recorded = readEvidence().red.causes;
   assert.equal(recorded.length, 1);
   assert.equal(recorded[0].test, 'R1 total after removing a line');
@@ -179,4 +180,38 @@ test('a --fix that is not a commit in the repository is refused', () => {
     assert.equal(result.status, 1, value);
     assert.match(lastJson(result).problem, /--fix/, value);
   }
+});
+
+test('a cause written after uncommitted and committed app changes is marked not independent', () => {
+  writeFileSync(join(fx.dir, sourceFile), 'export function total(lines: number[]) {\n  return lines.reduce((sum, line) => sum + line, 0);\n}\n');
+  writeFileSync(join(fx.dir, sourceFile), readFileSync(join(fx.dir, sourceFile), 'utf8').replace('sum + line', 'sum + line * 2'));
+  const uncommitted = writeCause(cause());
+  assert.equal(uncommitted.status, 0, uncommitted.stderr);
+  assert.equal(lastJson(uncommitted).writtenAfterFix, true);
+  assert.equal(readEvidence().red.causes[0].writtenAfterFix, true);
+  const html = dashboard();
+  assert.match(html, /not independent/);
+  assert.match(html, /app code had already changed when it was written/);
+  assert.doesNotMatch(html, /written from the code at the red commit/);
+
+  execFileSync('git', ['add', sourceFile], { cwd: fx.dir });
+  execFileSync('git', ['commit', '-qm', 'commit app change before cause'], { cwd: fx.dir });
+  const committed = writeCause(cause({ summary: 'A cause after the app change was committed.' }));
+  assert.equal(committed.status, 0, committed.stderr);
+  assert.equal(lastJson(committed).writtenAfterFix, true);
+  assert.equal(readEvidence().red.causes[0].writtenAfterFix, true);
+  const verified = cli('verify.mjs', ['--spec', specFile], { env: { FIXTURE_FIXED: '1' } });
+  assert.equal(verified.status, 0, verified.stderr || verified.stdout);
+  assert.equal(lastJson(verified).causeCheck[0].check, 'not independent');
+  assert.equal(readEvidence().green.causeCheck[0].check, 'not independent');
+});
+
+test('a test code change alone does not mark a cause as written after the fix', () => {
+  rmSync(join(fx.dir, 'src/other.ts'));
+  writeFileSync(join(fx.dir, sourceFile), 'export function total(lines: number[]) {\n  return lines.reduce((sum, line) => sum + line, 0);\n}\n');
+  writeFileSync(join(fx.dir, specFile), `${readFileSync(join(fx.dir, specFile), 'utf8')}\nvoid 0;\n`);
+  const result = writeCause(cause());
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(lastJson(result).writtenAfterFix, false);
+  assert.equal(Object.hasOwn(readEvidence().red.causes[0], 'writtenAfterFix'), false);
 });

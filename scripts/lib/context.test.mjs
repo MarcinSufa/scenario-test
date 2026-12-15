@@ -17,6 +17,7 @@ import {
   validateProfile,
   withSpecLock,
 } from './context.mjs';
+import * as contextExports from './context.mjs';
 
 const profile = {
   version: 1,
@@ -134,6 +135,49 @@ test('validateProfile names each problem', () => {
   for (const [value, term] of invalidProfiles) assert.ok(validateProfile(value).some((problem) => problem.includes(term)), `Expected a ${term} problem`);
 });
 
+test('optionalSetup validates its shape, entries, values, and generated-config requirement', () => {
+  const invalidProfiles = [
+    [{ ...profile, optionalSetup: [] }, 'optionalSetup'],
+    [{ ...profile, optionalSetup: null }, 'optionalSetup'],
+    [{ ...profile, optionalSetup: 'seed' }, 'optionalSetup'],
+    [{ ...profile, optionalSetup: { seed: null } }, 'optionalSetup'],
+    [{ ...profile, optionalSetup: { seed: [] } }, 'optionalSetup'],
+    [{ ...profile, optionalSetup: { seed: { provides: '' } } }, 'optionalSetup'],
+    [{ ...profile, optionalSetup: { seed: { provides: 1 } } }, 'optionalSetup'],
+    [{ ...profile, optionalSetup: { seed: { provides: 'cart data', dataFile: '' } } }, 'optionalSetup'],
+    [{ ...profile, optionalSetup: { seed: { provides: 'cart data', dataFile: 1 } } }, 'optionalSetup'],
+    [{ ...profile, configFiles: [], optionalSetup: { seed: { provides: 'cart data' } } }, 'optionalSetup'],
+  ];
+  for (const [value, term] of invalidProfiles) assert.ok(validateProfile(value).some((problem) => problem.includes(term)), `Expected an ${term} problem`);
+  assert.deepEqual(validateProfile({ ...profile, optionalSetup: { seed: { provides: 'cart data', dataFile: 'tests/seed.json' } } }), []);
+  assert.deepEqual(validateProfile(profile), []);
+});
+
+test('dashboard is optional, and its name, logo and theme are each checked', () => {
+  const problemsOf = (dashboard) => validateProfile({ ...profile, dashboard });
+  for (const dashboard of [null, [], 'Acme QA']) assert.deepEqual(problemsOf(dashboard), ['dashboard must be an object']);
+  for (const brandName of ['', '   ', 7, null, 'x'.repeat(61)]) assert.match(problemsOf({ brandName }).join(), /^dashboard brandName [^,]*60/);
+  for (const logo of ['../logo.svg', '/logo.svg', 'C:/logo.svg', 'brand\\logo.svg', 'https://example.com/logo.svg', 'logo.gif', 'logo.svg.html', 'logo', '', 7, null]) {
+    assert.match(problemsOf({ logo }).join(), /^dashboard logo .*\.svg/, String(logo));
+  }
+  for (const themeCss of ['../theme.css', '/theme.css', 'brand/../../theme.css', 'theme.scss', 'theme.css.js', '', ['theme.css'], null]) {
+    assert.match(problemsOf({ themeCss }).join(), /^dashboard themeCss .*\.css/, String(themeCss));
+  }
+  assert.equal(problemsOf({ brandName: '', logo: '../a.svg', themeCss: 'a.txt' }).length, 3);
+  assert.deepEqual(problemsOf({}), []);
+  for (const extension of ['svg', 'png', 'jpg', 'jpeg', 'webp', 'SVG']) assert.deepEqual(problemsOf({ logo: `.scenario-test/logo.${extension}` }), []);
+  assert.deepEqual(problemsOf({ brandName: 'x'.repeat(60), logo: '.scenario-test/logo.svg', themeCss: '.scenario-test/theme.css' }), []);
+});
+
+test('skippedSetup preserves profile order and rejects unknown requested names', () => {
+  assert.equal(typeof contextExports.skippedSetup, 'function');
+  const selectedProfile = { ...profile, optionalSetup: { seed: { provides: 'records' }, catalog: { provides: 'catalog' } } };
+  assert.deepEqual(contextExports.skippedSetup(selectedProfile), ['seed', 'catalog']);
+  assert.deepEqual(contextExports.skippedSetup(selectedProfile, ['catalog']), ['seed']);
+  assert.deepEqual(contextExports.skippedSetup(profile), []);
+  assert.throws(() => contextExports.skippedSetup(selectedProfile, ['login']), /Unknown optional setup login\. Known: seed, catalog/);
+});
+
 test('readEnvFile reads names and values and tolerates a missing file', () => {
   const root = temporaryDirectory('scenario-test-');
   try {
@@ -228,4 +272,22 @@ test('evidenceDir lies under SCENARIO_TEST_HOME and is created, also when that p
 test('environmentOf returns the named environment and reports known names for an unknown one', () => {
   assert.deepEqual(environmentOf(profile, 'local'), { name: 'local', ...profile.environments.local, startedByPlaywright: true });
   assert.throws(() => environmentOf(profile, 'prod'), /local.*dev/);
+});
+
+test('runCommand may not choose a config, and a -c of another tool is left alone', () => {
+  const problemsOf = (runCommand) => validateProfile({ ...profile, runCommand });
+  for (const runCommand of [
+    'npx playwright test --config=e2e/playwright.config.ts {spec}',
+    'npx playwright test --config e2e/playwright.config.ts {spec}',
+    'npx playwright test {spec} -c e2e/playwright.config.ts',
+    'npx playwright test {spec} -c=e2e/playwright.config.ts',
+    'npx playwright test -ce2e/playwright.config.ts {spec}',
+    'npm run e2e -- -c e2e/playwright.config.ts {spec}',
+    'dotenv -c -- npx playwright test -c e2e/playwright.config.ts {spec}',
+  ]) assert.match(problemsOf(runCommand).join('; '), /runCommand must not set --config or -c.*configFiles/, runCommand);
+  for (const runCommand of [
+    'npm run e2e -- {spec}',
+    'dotenv -c -- npx playwright test {spec}',
+    'npx playwright test {spec} --project=my-chrome',
+  ]) assert.deepEqual(problemsOf(runCommand), [], runCommand);
 });

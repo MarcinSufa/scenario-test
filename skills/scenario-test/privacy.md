@@ -4,11 +4,21 @@
 
 - Application passwords and tokens stay in the repository env file and storage state. Scripts and Playwright read them.
 - The Jira token is read only by `fetch-jira.mjs`.
-- Credentials pasted into a ticket are masked by `fetch-jira.mjs` on the token route before text is printed.
+- Credentials pasted into a ticket are masked by `fetch-jira.mjs` on the token route before text is printed. In an issue given with `--github-issue-file`, `headless.mjs` masks them before the session starts.
 - Raw run output includes Playwright terminal output, report stdout and stderr, and report attachments. It may contain logged data or tokens. Run and probe scripts save it in the evidence folder and print none of it.
 - Every run records a video of each tested project (login and other setup projects excluded) and keeps failure screenshots. The dashboard embeds both, and they show whatever the app showed, including real data in a shared environment. Tell the person this, and have them watch the dashboard before sharing it outside the team.
 
-Scripts give the model outcomes, step titles, and file paths. They give an assertion message and page snapshot only for an environment marked `testDataOnly`. For any other environment, the run names the failing step and log path for the person to open. Raw output remains unsafe in every environment.
+Scripts give the model outcomes, step titles, file paths, and the failing source line of the spec with credentials masked. They give an assertion message and page snapshot only for an environment marked `testDataOnly`. For any other environment, the run names the failing step and log path for the person to open. The `failure` of a `dependency-failed` result follows the same rule: its `message`, only the first line and masked, is there only for `testDataOnly`. Raw output remains unsafe in every environment.
+
+## Exported evidence
+
+`evidence.mjs export --spec <spec-path> --out <dir>` writes a folder that `evidence.mjs import <dir> [--replace]` reads in another clone.
+
+- It holds `manifest.json`, `requirements.json`, `evidence.json`, the last probe record of each environment, and `red.bundle`, a git bundle of the red snapshot under a generic author and date.
+- `evidence.json` keeps the assertion messages of a `testDataOnly` environment. Paths of local files are removed, and the home folder path is replaced with `~`.
+- Raw logs, reports, videos, page snapshots and the dashboard are never exported.
+- The bundle contains the repository's test code. Share the folder only with people who may read the repository.
+- Import checks the format, the spec path, the environment names and the snapshot. It cannot check that the recorded outcomes are true, so import only a folder whose origin you know.
 
 ## Limits
 

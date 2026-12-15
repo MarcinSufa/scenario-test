@@ -19,7 +19,6 @@ export function maskCredentials(text, secrets = {}) {
   masked = replaceMatches(masked, /-----BEGIN [^-\r\n]*PRIVATE KEY-----[\s\S]*?-----END [^-\r\n]*PRIVATE KEY-----/g, '[masked]', count);
   masked = replaceMatches(masked, /([a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:)[^\s/@]+(@[^\s/]+(?:\/[^\s]*)?)/gi, (_match, prefix, suffix) => `${prefix}[masked]${suffix}`, count);
   masked = replaceMatches(masked, /(Authorization\s*:\s*(?:Bearer|Basic)\s+)[^\s,;]+/gi, '$1[masked]', count);
-  masked = replaceMatches(masked, /((?:pass(?:word|wd)?|pwd|secret|token|api[-_ ]?key|access[-_ ]?key|client[-_ ]?secret)\s*["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;]+)/gi, (_match, prefix) => `${prefix}[masked]`, count);
   const patterns = [
     /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g,
     /\bAKIA[A-Z0-9]{16}\b/g,
@@ -30,6 +29,8 @@ export function maskCredentials(text, secrets = {}) {
     /\bsk-[A-Za-z0-9_-]{20,}\b/g,
   ];
   for (const pattern of patterns) masked = replaceMatches(masked, pattern, '[masked]', count);
+  // An already masked value that ends a source string literal is skipped, or the code after the closing quote would be masked with it.
+  masked = replaceMatches(masked, /((?:pass(?:word|wd)?|pwd|secret|token|api[-_ ]?key|access[-_ ]?key|client[-_ ]?secret)\s*["']?\s*[:=]\s*)(?!\[masked\](?:["'`][),](?=[\s.,;)]|$)|[\s,;]|$))(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;]+)/gi, (_match, prefix) => `${prefix}[masked]`, count);
   return { text: masked, masked: count.value };
 }
 

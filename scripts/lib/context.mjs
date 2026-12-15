@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
+import { BRAND_FILES } from './branding.mjs';
 
 export function homeDir(env = process.env) {
   return env.SCENARIO_TEST_HOME || join(homedir(), '.scenario-test');
@@ -29,6 +30,12 @@ export function repoSlug(cwd) {
   return `local-${basename(dirname(resolve(cwd, commonDir))).toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
 }
 
+// A wrapper such as dotenv has a -c of its own, so only the arguments Playwright receives are read.
+function choosesConfig(runCommand) {
+  const playwrightArgs = runCommand.split(/\bplaywright\s+test\b|\s--\s/).at(-1);
+  return /(?:^|\s)(?:--config(?=[\s=]|$)|-c)/.test(playwrightArgs);
+}
+
 export function validateProfile(value) {
   const problems = [];
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return ['profile must be an object'];
@@ -37,6 +44,7 @@ export function validateProfile(value) {
   if (typeof value.specPath !== 'string' || !value.specPath) problems.push('specPath must be a non-empty string');
   if (typeof value.probePath !== 'string' || !value.probePath) problems.push('probePath must be a non-empty string');
   if (typeof value.runCommand !== 'string' || !value.runCommand.includes('{spec}')) problems.push('runCommand must contain {spec}');
+  else if (choosesConfig(value.runCommand)) problems.push('runCommand must not set --config or -c, because the plugin passes its own; name the config file in configFiles instead');
   if (!Array.isArray(value.configFiles) || value.configFiles.some((file) => typeof file !== 'string')) problems.push('configFiles must be an array of paths');
   if (!value.environments || typeof value.environments !== 'object' || Array.isArray(value.environments) || Object.keys(value.environments).length === 0) {
     problems.push('environments must contain at least one environment');
@@ -66,7 +74,46 @@ export function validateProfile(value) {
       problems.push(`${field} must name an environment`);
     }
   }
+  if (value.optionalSetup !== undefined) problems.push(...optionalSetupProblems(value));
+  if (value.dashboard !== undefined) problems.push(...dashboardProblems(value.dashboard));
   return problems;
+}
+
+function dashboardProblems(dashboard) {
+  if (!dashboard || typeof dashboard !== 'object' || Array.isArray(dashboard)) return ['dashboard must be an object'];
+  const { brandName } = dashboard;
+  const problems = [];
+  if (brandName !== undefined && (typeof brandName !== 'string' || !brandName.trim() || brandName.length > 60)) problems.push('dashboard brandName must be a non-empty string of at most 60 characters');
+  for (const [field, extensions] of Object.entries(BRAND_FILES)) {
+    if (dashboard[field] === undefined) continue;
+    try {
+      if (extensions.includes(extname(assertSafeRelativePath(dashboard[field])).toLowerCase())) continue;
+    } catch {}
+    problems.push(`dashboard ${field} must be a relative path inside the repository ending in ${extensions.join(', ')}`);
+  }
+  return problems;
+}
+
+function optionalSetupProblems({ optionalSetup, configFiles }) {
+  if (!optionalSetup || typeof optionalSetup !== 'object' || Array.isArray(optionalSetup)) return ['optionalSetup must be an object'];
+  const problems = [];
+  for (const [name, entry] of Object.entries(optionalSetup)) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      problems.push(`optionalSetup ${name} must be an object`);
+      continue;
+    }
+    if (typeof entry.provides !== 'string' || !entry.provides) problems.push(`optionalSetup ${name} provides must be a non-empty string`);
+    if (entry.dataFile !== undefined && (typeof entry.dataFile !== 'string' || !entry.dataFile)) problems.push(`optionalSetup ${name} dataFile must be a non-empty string`);
+  }
+  if (Object.keys(optionalSetup).length && !configFiles?.[0]) problems.push('optionalSetup needs a Playwright config in configFiles');
+  return problems;
+}
+
+export function skippedSetup(profile, needed = []) {
+  const known = Object.keys(profile.optionalSetup ?? {});
+  const unknown = needed.find((name) => !known.includes(name));
+  if (unknown !== undefined) throw new Error(`Unknown optional setup ${unknown}. Known: ${known.join(', ') || 'none'}`);
+  return known.filter((name) => !needed.includes(name));
 }
 
 function profileAt(path) {

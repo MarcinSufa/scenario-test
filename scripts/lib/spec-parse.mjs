@@ -146,23 +146,40 @@ function readString(source, range) {
   return raw.slice(1, -1).replace(/\\([\\'"nrt])/g, (_, ch) => ({ n: '\n', r: '\r', t: '\t' })[ch] ?? ch);
 }
 
+function stringProperty(text, name) {
+  const match = maskCode(text).match(new RegExp(`\\b${name}\\s*:\\s*(?=['"])`));
+  if (!match) return null;
+  const start = match.index + match[0].length;
+  return readString(text, { start, end: skipString(text, start) + 1 });
+}
+
 function annotation(source, args, type) {
   for (const arg of args) {
     const raw = source.slice(arg.start, arg.end);
-    const pattern = new RegExp(`type\\s*:\\s*(['"])${type}\\1\\s*,\\s*description\\s*:\\s*(['"])(.*?)\\2`);
-    const match = raw.match(pattern);
-    if (match) return match[3];
+    for (const { index, 0: { length } } of maskCode(raw).matchAll(/\{[^{}]*\}/g)) {
+      const object = raw.slice(index, index + length);
+      const description = stringProperty(object, 'type') === type ? stringProperty(object, 'description') : null;
+      if (description !== null) return description;
+    }
   }
   return null;
+}
+
+export function simulatedAnnotations(source) {
+  return [...maskCode(source).matchAll(/\{[^{}]*\}/g)]
+    .map((match) => ({ index: match.index, text: source.slice(match.index, match.index + match[0].length) }))
+    .filter(({ text }) => /\btype\s*:\s*(['"`])simulated\1/.test(text))
+    .map(({ index, text }) => ({ index, described: /\bdescription\b(?!\s*:\s*(['"`])\s*\1)/.test(text) }));
 }
 
 function bodyRange(source, args) {
   const candidate = args.at(-1);
   if (!candidate) return null;
   const masked = maskCode(source);
+  const classic = masked.slice(candidate.start, candidate.end).match(/^\s*(?:async\s+)?function\b[^(]*\(/);
   const arrow = masked.indexOf('=>', candidate.start);
-  if (arrow === -1 || arrow >= candidate.end) return null;
-  const open = masked.indexOf('{', arrow + 2);
+  if (!classic && (arrow === -1 || arrow >= candidate.end)) return null;
+  const open = masked.indexOf('{', classic ? matching(masked, candidate.start + classic[0].length) : arrow + 2);
   if (open === -1 || open >= candidate.end) return null;
   const end = matching(masked, open + 1, '{', '}');
   return { start: open + 1, end: Math.min(end - 1, candidate.end) };
@@ -187,6 +204,7 @@ export function testCalls(source) {
       line: lineOf(source, start),
       requirement: annotation(source, args, 'requirement'),
       gapReason: annotation(source, args, 'gap'),
+      simulated: simulatedAnnotations(source.slice(start, end)).length > 0,
       body: range ? source.slice(range.start, range.end) : '',
       bodyIsEmpty: isEmptyBody(source, range),
     };

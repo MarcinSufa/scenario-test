@@ -26,6 +26,32 @@ test('cart total after removing a line', { tag: '@PROJ-1234', annotation: [{ typ
 test.fixme('R2: receipt arrives by email', { annotation: [{ type: 'requirement', description: 'R2' }, { type: 'gap', description: 'mailbox is not available to the test' }] }, async () => {});
 ```
 
+## Arranging a state
+
+Use the first of these that can produce the state the test needs:
+
+1. The product's API.
+2. An existing helper or page object.
+3. `page.route`, patching the smallest possible part of a real response, for input state only.
+4. Otherwise make the requirement a gap.
+
+For step 3, never patch the value under test or the response that computes it. Add `{ type: 'simulated', description: '<what and why>' }` to the test's annotations. Fetch the real response and change one field:
+
+```ts
+test('sold out product cannot be added', { annotation: [{ type: 'requirement', description: 'R3' }, { type: 'simulated', description: 'stock set to 0 in the product response, the API cannot sell a product out' }] }, async ({ page }) => {
+  await page.route('**/api/products/7', async (route) => {
+    const response = await route.fetch();
+    const product = await response.json();
+    await route.fulfill({ response, json: { ...product, stock: 0 } });
+  });
+  await page.goto('/products/7');
+  await expect(page.getByRole('heading', { name: 'Blue mug' })).toBeVisible();
+  await test.step('expected: the add button is disabled', async () => {
+    await expect(page.getByRole('button', { name: 'Add to cart' })).toBeDisabled();
+  });
+});
+```
+
 ## What check-spec enforces
 
-`node "${CLAUDE_PLUGIN_ROOT}/scripts/check-spec.mjs" <spec-path> --requirements <requirements.json>` checks structure. It blocks `test.only`, `test.skip`, `test.fixme` except for the empty annotated gap form above, uncovered or doubly covered requirements, unknown requirement IDs, tests without an `expected:` step, expected steps without an `expect`, snapshot assertions, and a literal matching a value of a required environment variable. It warns about e-mail addresses. Review warnings as well as violations. A structurally valid assertion can still test nothing meaningful, so inspect each assertion line.
+`node "${CLAUDE_PLUGIN_ROOT}/scripts/check-spec.mjs" <spec-path> --requirements <requirements.json>` checks structure. It blocks `test.only`, `test.skip`, `test.fixme` except for the empty annotated gap form above, uncovered or doubly covered requirements, unknown requirement IDs, tests without an `expected:` step, expected steps without an `expect`, snapshot assertions, a `simulated` annotation without a description, and a literal matching a value of a required environment variable. It warns about e-mail addresses and about a test that calls `page.route` or `context.route` without a `simulated` annotation. Review warnings as well as violations. A structurally valid assertion can still test nothing meaningful, so inspect each assertion line.

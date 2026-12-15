@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { changedFiles, diffOf, takeSnapshot } from './snapshot.mjs';
+import { appTree, changedFiles, diffOf, takeSnapshot } from './snapshot.mjs';
 
 function cleanGitEnv(extra = {}) {
   const env = { ...process.env };
@@ -63,6 +63,29 @@ test('untracked files are in the tree, ignored ones are not', (t) => {
   assert.ok(files.includes('e2e/new.spec.ts'));
   assert.ok(!files.includes('.env.e2e'));
   assert.ok(!files.includes('e2e/.auth/user.json'));
+});
+
+test('uncommittedFiles reports changed and added snapshot files without the spec', async (t) => {
+  const { uncommittedFiles } = await import('./snapshot.mjs');
+  const cwd = repository(t);
+  writeFileSync(join(cwd, 'e2e', 'old.spec.ts'), 'test("edited", () => {});\n');
+  rmSync(join(cwd, 'e2e', 'shared', 'pages', 'cart.ts'));
+  writeFileSync(join(cwd, 'e2e', 'shared', 'pages', 'new page ü.ts'), 'export {};\n');
+  const { tree } = takeSnapshot({ cwd, profile: profile(), specName: 'demo', label: 'red' });
+
+  assert.deepEqual(uncommittedFiles({ cwd, tree, commit: 'HEAD', profile: profile(), specFile: 'e2e/old.spec.ts' }), ['e2e/shared/pages/cart.ts', 'e2e/shared/pages/new page ü.ts']);
+});
+
+test('uncommittedFiles is empty without a commit and resolves paths from a subfolder', async (t) => {
+  const { uncommittedFiles } = await import('./snapshot.mjs');
+  const cwd = repository(t);
+  writeFileSync(join(cwd, 'e2e', 'old.spec.ts'), 'test("edited", () => {});\n');
+  writeFileSync(join(cwd, 'e2e', 'shared', 'pages', 'cart.ts'), 'export const edited = true;\n');
+  const subfolder = join(cwd, 'e2e');
+  const subProfile = profile({ testDir: '.', pageObjects: ['shared/pages/**'], configFiles: ['../playwright.config.ts'] });
+  const { tree } = takeSnapshot({ cwd: subfolder, profile: subProfile, specName: 'demo', label: 'red' });
+  assert.deepEqual(uncommittedFiles({ cwd, tree, commit: null, profile: profile(), specFile: 'e2e/old.spec.ts' }), []);
+  assert.deepEqual(uncommittedFiles({ cwd: subfolder, tree, commit: 'HEAD', profile: subProfile, specFile: 'old.spec.ts' }), ['shared/pages/cart.ts']);
 });
 
 test('a profile without page object or helper lists includes specs and config files', (t) => {
@@ -176,4 +199,51 @@ test('a snapshot taken inside a linked worktree reads that worktree', (t) => {
   const snapshot = takeSnapshot({ cwd: worktree, profile: profile(), specName: 'demo', label: 'red' });
 
   assert.ok(treeFiles(worktree, snapshot.tree).includes('e2e/worktree.spec.ts'));
+});
+
+test('the app tree ignores test code changes and changes for app code edits', (t) => {
+  const cwd = repository(t);
+  const before = appTree({ cwd, profile: profile() });
+  writeFileSync(join(cwd, 'e2e', 'old.spec.ts'), 'test("changed", () => {});\n');
+  writeFileSync(join(cwd, 'playwright.config.ts'), 'export default { retries: 1 };\n');
+  mkdirSync(join(cwd, '.scenario-test'), { recursive: true });
+  writeFileSync(join(cwd, '.scenario-test', 'evidence.json'), '{"secret":"private"}\n');
+  assert.equal(appTree({ cwd, profile: profile() }), before);
+  mkdirSync(join(cwd, 'src'), { recursive: true });
+  writeFileSync(join(cwd, 'src', 'app.ts'), 'export const value = 1;\n');
+  assert.notEqual(appTree({ cwd, profile: profile() }), before);
+});
+
+test('the app tree reflects untracked files, deletions, and committed changes while preserving the index objects', (t) => {
+  const cwd = repository(t);
+  const before = appTree({ cwd, profile: profile() });
+  writeFileSync(join(cwd, 'src-secret.txt'), 'private app data\n');
+  const beforeStatus = git(cwd, ['status', '--porcelain']);
+  const beforeIndex = readFileSync(join(cwd, '.git', 'index'));
+  const beforeRefs = git(cwd, ['for-each-ref', '--format=%(refname) %(objectname)']);
+  const secretObject = git(cwd, ['hash-object', 'src-secret.txt']);
+  const objectExists = () => {
+    try { git(cwd, ['cat-file', '-e', secretObject]); return true; }
+    catch { return false; }
+  };
+  assert.equal(objectExists(), false);
+  const added = appTree({ cwd, profile: profile() });
+  assert.notEqual(added, before);
+  assert.equal(objectExists(), false);
+  assert.deepEqual(readFileSync(join(cwd, '.git', 'index')), beforeIndex);
+  assert.equal(git(cwd, ['status', '--porcelain']), beforeStatus);
+  assert.equal(git(cwd, ['for-each-ref', '--format=%(refname) %(objectname)']), beforeRefs);
+  writeFileSync(join(cwd, 'src-secret.txt'), 'private app data changed\n');
+  assert.notEqual(appTree({ cwd, profile: profile() }), added);
+  rmSync(join(cwd, 'src-secret.txt'));
+  assert.equal(appTree({ cwd, profile: profile() }), before);
+  mkdirSync(join(cwd, 'src'), { recursive: true });
+  writeFileSync(join(cwd, 'src', 'committed.ts'), 'export const value = 2;\n');
+  const committedChange = appTree({ cwd, profile: profile() });
+  assert.notEqual(committedChange, before);
+  git(cwd, ['add', '-A']);
+  git(cwd, ['commit', '-qm', 'add app code']);
+  assert.equal(appTree({ cwd, profile: profile() }), committedChange);
+  rmSync(join(cwd, 'src', 'committed.ts'));
+  assert.equal(appTree({ cwd, profile: profile() }), before);
 });

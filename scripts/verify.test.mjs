@@ -99,13 +99,22 @@ test('without a red run there is nothing to verify', () => {
   assert.equal(output(result).result, 'inconclusive');
 });
 
-test('an inconclusive verification names the test that could not start', async () => {
+test('a verification setup failure names the dependency and its masked failure', async () => {
   await prepareRed();
-  const result = cli(verifyScript, ['--spec', 'tests/demo-2-clean.spec.ts'], { FIXTURE_LOGIN: 'fail' });
+  const result = cli(verifyScript, ['--spec', 'tests/demo-2-clean.spec.ts'], { FIXTURE_LOGIN: 'fail', FIXTURE_USER: 'fixture-user-value' });
   assert.equal(result.status, 1, result.stderr);
   const summary = output(result);
   assert.equal(summary.result, 'inconclusive');
-  assert.match(summary.problem, /Playwright exited with code 1/);
+  assert.equal(summary.kind, 'dependency-failed');
+  assert.equal(summary.failure.project, 'setup');
+  assert.equal(summary.failure.file, 'tests/auth.setup.ts');
+  assert.equal(summary.failure.title, 'authenticate');
+  assert.equal(summary.failure.status, 'failed');
+  assert.equal(summary.failure.message, 'Error: fixture login failed for [masked]');
+  assert.match(summary.problem, /Setup project "setup" failed at "authenticate"/);
+  assert.ok(summary.logFile);
+  assert.ok(summary.dashboard);
+  assert.doesNotMatch(`${result.stdout}${result.stderr}`, /fixture-user-value/);
 });
 
 test('verification is inconclusive when test code changes while Playwright is running', async (t) => {
@@ -174,6 +183,50 @@ test('an edit inside an expected step is called out', async () => {
   assert.equal(summary.result, 'needs-acceptance');
   assert.deepEqual(summary.expectedStepsChanged, ['R1 total after removing a line > expected: total is 5']);
   assert.match(summary.specDiff, /expected: total is 6/);
+});
+
+function loseRedSnapshot() {
+  const git = (...args) => {
+    const result = spawnSync('git', args, { cwd: fx.dir, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const { red } = JSON.parse(readFileSync(join(evidencePath, 'evidence.json'), 'utf8'));
+  for (const ref of git('for-each-ref', '--format=%(refname)', 'refs/scenario-test').split(/\r?\n/).filter(Boolean)) git('update-ref', '-d', ref);
+  git('prune', '--expire=now');
+  assert.notEqual(spawnSync('git', ['cat-file', '-e', red.snapshot], { cwd: fx.dir }).status, 0);
+}
+
+test('on a runner without the red snapshot, unchanged test code is still proved by its hash', async () => {
+  await prepareRed();
+  loseRedSnapshot();
+  const result = cli(verifyScript, ['--spec', 'tests/demo-2-clean.spec.ts'], { FIXTURE_FIXED: '1' });
+  assert.equal(output(result).result, 'green-with-gaps');
+});
+
+test('without the red snapshot, a changed helper is compared with the exact tree rebuilt from the red commit', async () => {
+  await prepareRed();
+  loseRedSnapshot();
+  writeFileSync(helperPath, `${originalHelper}\n// changed\n`);
+  const result = cli(verifyScript, ['--spec', 'tests/demo-2-clean.spec.ts'], { FIXTURE_FIXED: '1' });
+  const summary = output(result);
+  assert.equal(summary.result, 'needs-acceptance', summary.problem);
+  assert.deepEqual(summary.changedFiles, ['tests/app.ts']);
+});
+
+test('a red snapshot that cannot be rebuilt stops verification and says how to bring it over, even with --accept', async () => {
+  await prepareRed();
+  loseRedSnapshot();
+  writeFileSync(specPath, `${spec}\n// edited\n`);
+  const result = cli(verifyScript, ['--spec', 'tests/demo-2-clean.spec.ts', '--accept'], { FIXTURE_FIXED: '1' });
+  assert.equal(result.status, 1);
+  const summary = output(result);
+  assert.equal(summary.result, 'inconclusive');
+  assert.match(summary.problem, /refs\/scenario-test\/demo-2-clean\/red/);
+  assert.match(summary.problem, /evidence\.mjs export --spec tests\/demo-2-clean\.spec\.ts --out <folder>/);
+  assert.match(summary.problem, /evidence\.mjs import <folder> --replace/);
+  assert.equal(summary.logFile, null);
+  assert.equal(JSON.parse(readFileSync(join(evidencePath, 'evidence.json'), 'utf8')).green, null);
 });
 
 test('the pull request block gets its green line', async () => {

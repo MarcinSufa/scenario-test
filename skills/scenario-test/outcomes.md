@@ -5,24 +5,24 @@ The classifier reports facts per test: status, project, innermost failing step t
 | Outcome | Meaning | Action |
 | --- | --- | --- |
 | `red-matches-ticket` | Failed inside an expected step and received value matches the ticket's stated actual result. | Counts as proof without a question. |
-| `red-unconfirmed` | Failed or timed out inside an `expected:` or `new:` step, but the automatic rule did not settle it. | Ask the person the confirmation question below. |
+| `red-unconfirmed` | Failed or timed out inside an `expected:` or `new:` step, but the automatic rule did not settle it. A match with a derived `actual` stays here and carries `derivedActual`. | Ask the person the confirmation question below. |
 | `environment-suspect` | Outside every `expected:` and `new:` step, a page load or backend wait failed (`page.goto`, `waitForURL`, `waitForResponse`, `net::ERR_`, connection refused), or only Playwright's generic test timeout is reported. A locator or element wait that times out is a `test-bug`, not this. | Stop, report the environment problem, and ask the person whether to continue. Do not repair. |
 | `test-bug` | Failed outside those steps, had no step error, or otherwise could not prove the product behaviour. | Repair the test only, up to two repair runs. |
 | `already-holds` | Passed. | Leave it passing; do not force a red. |
 | `gap` | A skipped gap test. | Report it as not covered and give its reason. |
-| `inconclusive` | Preflight or probe failed, run did not start, report is missing or has a run-level error, or a non-gap test lacks a conclusive result. | Report the environment or login problem. Repair nothing. |
+| `inconclusive` | Preflight or probe failed, run did not start, report is missing or has a run-level error, or a non-gap test lacks a conclusive result. | Report the environment or login problem. Repair nothing. With `kind: "dependency-failed"`, report the setup step named in `failure`; the spec is not at fault. When it is a shared data setup the spec needs, also suggest the repository-side fix: create expensive records only in the specs that use them. |
 
 A requirement with any `environment-suspect` test stays incomplete and cannot make the run `red-first`. Verification reports ordinary failed tests as `failed`; a nonzero Playwright exit alone is inconclusive only when the requested tests passed and the report has no run-level error.
 
 ## Confirm an unconfirmed red
 
-For each `red-unconfirmed`, show the confirmed requirement, the assertion line from the spec, and the deciding message. Show a fresh page snapshot only when the failure says an element was not found and the environment is `testDataOnly`; obtain it with `node "${CLAUDE_PLUGIN_ROOT}/scripts/probe.mjs" --env <name> --route <route>`. Ask: "Is this the ticket's bug or missing feature, is the test wrong, or are you not sure?" Record the answer:
+For each `red-unconfirmed`, show the confirmed requirement, the assertion line from the spec (`assertion`), the deciding message, and the value and reasoning in `derivedActual` when present. Show a fresh page snapshot only when the failure says an element was not found and the environment is `testDataOnly`; obtain it with `node "${CLAUDE_PLUGIN_ROOT}/scripts/probe.mjs" --env <name> --route <route>`. Ask: "Is this the ticket's bug or missing feature, is the test wrong, or are you not sure?" Record the answer:
 
 ```sh
 node "${CLAUDE_PLUGIN_ROOT}/scripts/evidence.mjs" confirm --spec <spec-path> --test "<exact test title>" [--project <project-name>] --answer bug|test-wrong|unsure
 ```
 
-Use `--project` when the same title appears in multiple projects; without it the command lists the matching projects and refuses to record a confirmation. Confirmations apply only to the same title, project, failing step, and raw error hash, even when the displayed message is masked. Use `bug` when the person confirms the product defect, `test-wrong` when the spec is wrong, and `unsure` otherwise. In a non-interactive run leave it unconfirmed.
+Use `--project` when the same title appears in multiple projects; without it the command lists the matching projects and refuses to record a confirmation. Confirmations apply only to the same title, project, failing step, and raw error hash, even when the displayed message is masked. Use `bug` when the person confirms the product defect, `test-wrong` when the spec is wrong, and `unsure` otherwise. In a non-interactive run leave it unconfirmed (a headless run refuses `confirm`): `openConfirmations` in `result.json` holds the command for each answer. A person can run it later, also in another clone after `evidence.mjs export` and `import`.
 
 ## Repair
 
