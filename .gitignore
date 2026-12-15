@@ -6,3 +6,4 @@ playwright-report/
 .env
 .claude/worktrees/
 scripts/__fixtures__/.tmp/
+docs/assets/src/.demo/

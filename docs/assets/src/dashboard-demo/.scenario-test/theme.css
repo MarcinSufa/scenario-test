@@ -1,0 +1,20 @@
+/* Light mode */
+:root {
+  --sel: #0f766e;
+  --sel-bg: #e6f4f1;
+  --sel-ink: #134e4a;
+  --sel-hover: #115e59;
+  --link: #0f766e;
+  --radius: 10px;
+}
+
+/* Dark mode, inside @media screen so a page printed from dark mode stays light */
+@media screen {
+  :root.dark {
+    --sel: #2dd4bf;
+    --sel-bg: #123b37;
+    --sel-ink: #ccfbf1;
+    --sel-hover: #5eead4;
+    --link: #5eead4;
+  }
+}

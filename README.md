@@ -15,11 +15,16 @@
 
 Run `/scenario-test` in any repository that already has Playwright and hand it a Jira ticket, a Slack post or one sentence. It writes a Playwright test in your repository, runs it against the app as it is today, and proves the test fails for the reason the ticket gives. Once the bug is fixed, it runs the same test code again and checks that it passes. Scripts, not the model, decide every verdict: from the Playwright report, plus your answer when a failure needs confirming.
 
-[What it is](#what-it-is) · [What you can feed it](#what-you-can-feed-it) · [Install](#install) · [Try it](#try-it) · [How it works](#how-it-works) · [Outcomes](#what-each-outcome-means) · [The dashboard](#the-dashboard) · [Privacy](#privacy) · [Requirements](#requirements) · [Development](#development)
+[What it is](#what-it-is) · [What you can feed it](#what-you-can-feed-it) · [Install](#install) · [Try it](#try-it) · [Guides](#guides) · [How it works](#how-it-works) · [Outcomes](#what-each-outcome-means) · [The dashboard](#the-dashboard) · [Privacy](#privacy) · [Requirements](#requirements) · [Development](#development)
 
 | Red run | Green run | You |
 | --- | --- | --- |
 | Proves each requirement fails today, on the ticket's own numbers | Passes on the same test code after the fix | Fix the bug, commit, decide. The plugin never commits, pushes or posts |
+
+<p align="center">
+  <img src="docs/assets/dashboard-demo.gif" width="880" alt="A walkthrough of the dashboard for a failed test of an invoice app whose CSV export drops the last row. The steps are listed in plain words and the failure in one sentence: the CSV has 24 invoice rows instead of 25. A click on the failed step shows its Playwright code, Show details opens the full error with expected 25 and received 24, the Likely cause tab names app/export.js line 10 with the basis and one check, and the Dark mode button switches the page to dark.">
+</p>
+<p align="center"><sub>The dashboard of a real red run on a small demo app, with step notes, a one-sentence failure, a likely cause and a team theme. See <a href="#the-dashboard">The dashboard</a>.</sub></p>
 
 ## What it is
 
@@ -35,8 +40,8 @@ Any of these starts the same flow. The skill works out which one it got from the
 
 | Source | How you pass it | How the skill reads it |
 | --- | --- | --- |
-| **Jira ticket** | `/scenario-test PROJ-123` or the issue URL | `fetch-jira.mjs` with an API token (credentials masked), else the session's Atlassian tools, else it asks you to paste the ticket |
-| **Slack message** | `/scenario-test <message link>` | A Slack tool in the session reads the message and its thread; without one it asks for a paste |
+| **Jira ticket** ([setup](docs/jira.md)) | `/scenario-test PROJ-123` or the issue URL | `fetch-jira.mjs` with an API token (credentials masked), else the session's Atlassian tools, else it asks you to paste the ticket |
+| **Slack message** ([setup](docs/slack.md)) | `/scenario-test <message link>` | A Slack tool in the session reads the message and its thread; without one it asks for a paste |
 | **Pasted Slack post** | Text starting with `Slack post:` | Read as a Slack source with no link, handy when the bot or the session has no Slack access |
 | **A sentence** | `/scenario-test The CSV export should contain all 25 rows of the report` | Becomes a typed scenario. With no expected result stated, the skill proposes one and asserts it only after you confirm |
 | **No person at all** | `node scripts/headless.mjs <Jira key, issue URL or sentence>` or `--slack-file <post.txt>` | Same flow in a non-interactive session (CI, a chat bot): questions become recorded assumptions or gaps, nothing is committed or pushed |
@@ -79,37 +84,20 @@ After the bug is fixed, verify the same test, naming the fix commit:
 To run without a person (a CI job or a chat bot), call the headless entry point from the repository:
 
 ```sh
-node "<plugin root>/scripts/headless.mjs" PROJ-123
-node "<plugin root>/scripts/headless.mjs" --slack-file post.txt
-node "<plugin root>/scripts/headless.mjs" --github-issue-file issue.json
+node "<plugin root>/scripts/headless.mjs" PROJ-123 --summary-file summary.json
 ```
 
-Add `--summary-file <path>` to get one JSON file with the result, the cost, the spec and the pull request block. [From a ticket to a draft pull request](docs/cloud-draft-pr.md) has a GitHub Actions workflow built on it.
+It starts a non-interactive session that cannot commit, push or move the checkout, and questions it would have asked become recorded assumptions or gaps. It needs a committed `.scenario-test/profile.json`, and its exit code says what happened: 0 complete, 1 error, 2 wrong arguments, 3 needs a person, 4 blocked. [Running in CI pipelines](docs/ci-pipelines.md) covers the secrets, the exit codes, the summary file and taking the evidence off a runner.
 
-It starts a non-interactive session that cannot commit, push or move the checkout. Questions it would have asked become recorded assumptions or gaps.
+## Guides
 
-The run needs a profile and cannot ask for one, so for cloud use commit it as `.scenario-test/profile.json`. Without a valid profile the command exits 4 before it starts a paid session.
-
-The last line of the output is the path of `result.json`, and the exit code says what happened. Both come from what the scripts recorded, not from the agent's closing message:
-
-| Exit | `status` | Meaning |
-| --- | --- | --- |
-| 0 | `complete` | The verdict is `red-first`, `defect-found` or `holds`, with no open question |
-| 1 | `error` | The session crashed, ended without a verdict, or `result.json` could not be written |
-| 2 | none | Wrong arguments; nothing ran and there is no `result.json` |
-| 3 | `needs-person` | A requirement is not proved, a question is open, the repair budget is spent, or verification failed or needs acceptance |
-| 4 | `blocked` | The profile, environment, login or another setup step failed, or a script could not finish its run |
-
-`result.json` holds `status`, `verdict`, `stage` (where it was decided), `failure`, `specFile`, `requirements` with their outcomes, `assumptions`, `questions`, `openConfirmations` (each unconfirmed red test with what a person needs to judge it and one command per answer) and `next`, one sentence saying what to do. The records it was built from are beside it in `stages.jsonl`. Both are in the `headless` folder under `~/.scenario-test`, or under `SCENARIO_TEST_HOME` when that is set.
-
-If the red run happened in a container that will be deleted, export its evidence first and import it in another clone of the same repository:
-
-```sh
-node "<plugin root>/scripts/evidence.mjs" export --spec <spec-path> --out <dir>
-node "<plugin root>/scripts/evidence.mjs" import <dir>
-```
-
-There you can confirm a red test, write a likely cause and verify the fix without repeating the red run. The other clone needs the same profile. Import refuses a folder that does not check out, and a spec that already has a red run in that clone unless you add `--replace`. If the red commit is not in that clone, name the fix with `--fix <commit>`; otherwise the cause check says `red commit not available`.
+| Guide | Covers |
+| --- | --- |
+| [Connecting Jira](docs/jira.md) | API token or credentials file for `fetch-jira.mjs`, `--check`, masking, the Atlassian tool and paste routes |
+| [Connecting Slack](docs/slack.md) | Message links with a Slack tool, `Slack post:` pastes, `--slack-file` for bots |
+| [From a ticket to a draft pull request](docs/cloud-draft-pr.md) | A ready GitHub Actions workflow that opens a draft pull request with the spec |
+| [Running in CI pipelines](docs/ci-pipelines.md) | `headless.mjs` in GitLab CI and other runners, exit codes, packing the dashboard, moving evidence |
+| [Branding the dashboard](docs/branding.md) | Team name, logo, a starter theme, all CSS variables, fonts and the security rules |
 
 ## How it works
 
@@ -149,7 +137,14 @@ A ticket run is **red-first** when every requirement is proved red or already ho
 
 Each run writes a dashboard with one card per test: the requirement, its outcome, the steps with timings, the video, failure screenshots and the test code. After the run, the agent gives each step a short note in plain words and each failure one sentence on what happened; a click on a step shows its Playwright code, and a click on the sentence shows the full error. A proved red test also gets a **Likely cause** tab, labelled as a hypothesis, and a **Fix with a coding agent** tab with a ready prompt for your coding agent. After `verify --fix`, the card says whether the fix changed the files the likely cause named.
 
-The page has a light and a dark mode. To show your team's name, logo and colours, add `dashboard` to the profile with `brandName`, `logo` and `themeCss`, a CSS file that overrides variables such as `--link`, `--sel`, `--pane` and `--radius`, and the fonts in `--sans` and `--mono`. Font files from the repository are embedded in the page. [profile.md](skills/scenario-test/profile.md#the-dashboard) lists them all.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/dashboard-dark.png">
+    <img src="docs/assets/dashboard-light.png" width="880" alt="The dashboard of a failed test, branded Acme QA. The header counts one failed, one passed and one skipped test. The card shows expected 25, received 24 at step 3 of 3, the three steps in plain words with the failed one marked, the sentence: the CSV has 24 invoice rows instead of 25, the last invoice is missing, and beside it the video of the run with a step timeline. Below are the tabs Test code, Fix with a coding agent and Likely cause.">
+  </picture>
+</p>
+
+The page has a light and a dark mode, and can carry your team's name, logo, colours and fonts: see [Branding the dashboard](docs/branding.md).
 
 ## Privacy
 
@@ -166,8 +161,8 @@ The page has a light and a dark mode. To show your team's name, logo and colours
 - Node.js. CI runs Node 24.
 - A Git repository with JavaScript or TypeScript tests on `@playwright/test` 1.42 or newer and a working config (`.ts`, `.mts`, `.js`, `.mjs` or `.cjs`). Reading a page with `probe.mjs --route` needs 1.49 or newer. CI runs Playwright 1.65.
 - A web app served over HTTP or HTTPS, with its address in Playwright's `baseURL`. The app's source code may be in another repository; the likely cause is then left out.
-- For Jira, either `JIRA_BASE_URL`, `JIRA_EMAIL` and `JIRA_API_TOKEN` in the environment (or a JSON file named by `JIRA_CREDENTIALS_FILE`) for `fetch-jira.mjs`, or an Atlassian tool in the session, or a pasted ticket.
-- For Slack, a session tool that reads the message and its thread, or a pasted post.
+- For Jira, either `JIRA_BASE_URL`, `JIRA_EMAIL` and `JIRA_API_TOKEN` in the environment (or a JSON file named by `JIRA_CREDENTIALS_FILE`) for `fetch-jira.mjs`, or an Atlassian tool in the session, or a pasted ticket. See [Connecting Jira](docs/jira.md).
+- For Slack, a session tool that reads the message and its thread, or a pasted post. See [Connecting Slack](docs/slack.md).
 
 ## Development
 
@@ -184,6 +179,12 @@ The images in `docs/assets/` are rendered from HTML in `docs/assets/src/`, in li
 ```sh
 node docs/assets/src/render.mjs docs/assets/src/hero.html docs/assets/hero
 node docs/assets/src/render.mjs docs/assets/src/how-it-works.html docs/assets/how-it-works
+```
+
+The dashboard demo is a real red run: `dashboard-demo.mjs` copies the small invoice app in `docs/assets/src/dashboard-demo/` to a scratch folder, runs its spec through `run.mjs` and the dashboard reporter, adds step notes with `describe.mjs` and a likely cause with `cause.mjs`, then films the dashboard. It needs `ffmpeg` on the `PATH` and writes `dashboard-light.png`, `dashboard-dark.png` and `dashboard-demo.gif`, plus an MP4 in the ignored `docs/assets/src/.demo/` for release notes:
+
+```sh
+node docs/assets/src/dashboard-demo.mjs
 ```
 
 ## License

@@ -58,7 +58,7 @@ Use `fetch-depth: 0` in that checkout, so the red commit is there.
 
 | Field | Meaning |
 | --- | --- |
-| `ok`, `exitCode`, `status` | `ok` is true only for exit 0; the codes are in the [README](../README.md) |
+| `ok`, `exitCode`, `status` | `ok` is true only for exit 0; the codes are in [Running in CI pipelines](ci-pipelines.md#exit-codes) |
 | `subtype`, `numTurns`, `totalCostUsd`, `logFile` | How the Claude session ended |
 | `changedSpecs` | New and changed files in `testDir`, from `git status` |
 | `specFile`, `reference`, `verdict`, `counts`, `prBlock` | The spec and its evidence; `verdict` is `inconclusive` when there is none |
