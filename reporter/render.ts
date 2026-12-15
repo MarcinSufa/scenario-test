@@ -9,6 +9,7 @@ export interface PageInput {
   durationMs: number;
   status: string;
   brand?: Brand;
+  testDataOnly?: boolean;
 }
 
 type Group = 'failed' | 'inconclusive' | 'flaky' | 'passed' | 'skipped';
@@ -294,7 +295,7 @@ function stepRow(card: Card, check: StepCheck, inView: Shown): string {
   const g: Group = check.passed ? 'passed' : 'failed';
   const detail = check.passed || !check.error
     ? ''
-    : `\n          <tr class="cp-detail"><td colspan="4"><details class="cp-err"><summary>${slot('failure', `${id} ${check.n}`, `<span class="cp-err__say">${esc(plainFailure(check.error))}</span>`)}<span class="cp-err__more">Show details</span></summary><pre class="out">${esc(check.error)}</pre></details></td></tr>`;
+    : `\n          <tr class="cp-detail"><td colspan="4"><details class="cp-err"><summary>${slot('failure', `${id} ${check.n}`, `<span class="cp-err__say">${esc(plainFailure(check.error))}</span>`)}<span class="cp-err__less">Hide details</span><span class="cp-err__more">Show details</span></summary><pre class="out">${esc(check.error)}</pre></details></td></tr>`;
   return `<tr class="cp cp--${check.passed ? 'match' : 'mismatch'}"${rowAttrs(id, check.n, line)}${t === undefined ? '' : ` data-t="${t}"`}><td class="cp__n num">${check.n}</td><td>${slot('note', `${id} ${check.n}`, `<span class="cp__say">${esc(check.title)}</span>`)}${lineLink(id, line)}</td><td class="cp__res"><span>${icon(g)}${check.passed ? 'Passed' : 'Failed'}</span></td><td class="num">${seek}</td></tr>${detail}`;
 }
 
@@ -760,12 +761,20 @@ function causeSlot(kind: 'tab' | 'panel', id: string): string {
   return `<!--scenario-test:cause-${kind} ${id}--><!--/scenario-test:cause-${kind} ${id}-->`;
 }
 
-function cardIndex(cards: Card[]): string {
+function cardIndex(cards: Card[], testDataOnly = false): string {
   const index = cards.map((c) => ({
     id: c.id,
     title: c.testTitle ?? c.title,
     project: c.project || null,
-    steps: c.checks.map((s) => ({ n: s.n, title: s.title, line: s.line ?? null, passed: s.passed, ...(s.error ? { error: s.error } : {}) })),
+    steps: c.checkpoints.length
+      ? []
+      : c.checks.map((s) => ({
+          n: s.n,
+          title: s.title,
+          line: s.line ?? null,
+          passed: s.passed,
+          ...(s.error ? (testDataOnly ? { error: s.error } : { hasError: true }) : {}),
+        })),
   }));
   return `<script type="application/json" id="scenario-test-cards">${JSON.stringify(index).replace(/</g, '\\u003c')}</script>`;
 }
@@ -960,7 +969,7 @@ ${strip(input, groups)}
 ${ordered.map(article).join('\n\n')}
 </main>
 </div>
-${cardIndex(ordered)}
+${cardIndex(ordered, input.testDataOnly)}
 ${ordered.length ? `\n<script>\n${APP_SCRIPT}\n</script>` : ''}
 </body>
 </html>
@@ -1169,8 +1178,9 @@ kbd{font-family:var(--mono);font-size:11px;padding:0 4px;border:1px solid var(--
 .cp__more[open]>summary::after{content:"hide code"}
 .cp__code{display:block;margin-top:4px;font:12px/1.45 var(--mono);font-weight:400;color:var(--muted);overflow-wrap:anywhere}
 .cp-err>summary{cursor:pointer;list-style:none;font-weight:600}.cp-err>summary::-webkit-details-marker{display:none}
-.cp-err__more{margin-left:8px;font-size:12px;font-weight:400;color:var(--link)}
-.cp-err[open] .cp-err__more{font-size:0}.cp-err[open] .cp-err__more::after{content:"Hide details";font-size:12px}
+.cp-err__more,.cp-err__less{margin-left:8px;font-size:12px;font-weight:400;color:var(--link)}
+.cp-err__less,.cp-err[open] .cp-err__more{display:none}
+.cp-err[open] .cp-err__less{display:inline}
 .cp-err>.out{margin-top:8px}
 .cps tr.is-playing>td{background:var(--sel-bg)}
 .cps tr.is-playing>td:first-child{box-shadow:inset 3px 0 0 var(--sel)}
@@ -1508,6 +1518,7 @@ const APP_SCRIPT = String.raw`
     rows().forEach(function(r){var a=$('a',r),on=a.hash==='#'+id;a.setAttribute('aria-current',String(on));if(on){var g=r.closest('.group');if(r.parentNode.hidden)setOpen(g,true);a.scrollIntoView({block:'nearest'})}});
     if(location.hash!=='#'+(target?target.id:id))history.replaceState(null,'','#'+(target?target.id:id));
     loadVideo(art);fillPrompt(art);detail.scrollTop=0;
+    var timed=$$('tr.cp[data-t]',art);if(timed.length)nowPanel(art,timed,timed[0]);
     if(target)setTimeout(function(){reveal(art,target,true)},0);
     if(focusDetail)$('.scn__title',art).focus();
     if(innerWidth>860)requestAnimationFrame(function(){scrollTo(0,0)});

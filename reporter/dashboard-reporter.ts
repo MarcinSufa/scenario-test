@@ -70,7 +70,8 @@ export default class DashboardReporter implements Reporter {
 
       const file = path.join(outputDir, 'index.html');
       const secrets = Object.fromEntries((JSON.parse(process.env.SCENARIO_TEST_MASK_VALUES || '[]') as string[]).map((value, index) => [String(index), value]));
-      fs.writeFileSync(file, renderPage({ cards: maskDeep(cards, secrets), startTime: result.startTime, durationMs: result.duration, status: result.status, brand: loadBrand(process.env.SCENARIO_TEST_DASHBOARD_BRAND) }));
+      const testDataOnly = process.env.SCENARIO_TEST_TEST_DATA_ONLY === '1';
+      fs.writeFileSync(file, renderPage({ cards: maskDeep(cards, secrets), startTime: result.startTime, durationMs: result.duration, status: result.status, brand: loadBrand(process.env.SCENARIO_TEST_DASHBOARD_BRAND), testDataOnly }));
       console.log(`Dashboard: ${file}`);
     } catch (error) {
       console.error(`Dashboard reporter could not write the page: ${describe(error)}`);
