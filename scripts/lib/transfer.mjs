@@ -134,7 +134,8 @@ function isDerivedActual(derived) {
 
 function isFact(fact) {
   return isObject(fact) && isText(fact.title) && isText(fact.outcome) && ['file', 'project', 'requirement', 'status', 'stepTitle', 'stepKind', 'message', 'errorHash', 'gapReason'].every((key) => isOptionalText(fact[key]))
-    && (fact.assertion === undefined || isAssertion(fact.assertion)) && (fact.derivedActual === undefined || isDerivedActual(fact.derivedActual));
+    && (fact.assertion === undefined || isAssertion(fact.assertion)) && (fact.derivedActual === undefined || isDerivedActual(fact.derivedActual))
+    && (fact.simulated === undefined || isListOf(fact.simulated, isText));
 }
 
 function isCause(cause) {
@@ -151,6 +152,7 @@ function evidenceProblem({ red, green, confirmations, requirements }) {
   if (!isListOf(red.expectedSteps, (step) => isObject(step) && isText(step.test) && isText(step.title) && isText(step.hash))) return 'red.expectedSteps is malformed';
   if (red.causes !== undefined && !isListOf(red.causes, isCause)) return 'red.causes is malformed';
   if (red.runs !== undefined && !(Number.isInteger(red.runs) && red.runs > 0)) return 'red.runs must be a positive integer';
+  if (red.skippedSetup !== undefined && !isListOf(red.skippedSetup, isText)) return 'red.skippedSetup is malformed';
   if (!isListOf(confirmations, isObject)) return 'confirmations is malformed';
   if (!isListOf(requirements, (item) => isObject(item) && isText(item.id) && isText(item.outcome))) return 'requirements is malformed';
   if (green !== null && !(isRun(green) && (green.gaps === undefined || isListOf(green.gaps, isText)))) return 'the green run is malformed';

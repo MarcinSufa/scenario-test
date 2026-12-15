@@ -32,7 +32,7 @@ export function repoSlug(cwd) {
 
 // A wrapper such as dotenv has a -c of its own, so only the arguments Playwright receives are read.
 function choosesConfig(runCommand) {
-  const playwrightArgs = runCommand.split(/\bplaywright\s+test\b|\s--\s/).at(-1);
+  const playwrightArgs = runCommand.match(/\bplaywright\s+test\b(.*)/s)?.[1] ?? runCommand.split(/\s--\s/).at(-1);
   return /(?:^|\s)(?:--config(?=[\s=]|$)|-c)/.test(playwrightArgs);
 }
 

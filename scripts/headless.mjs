@@ -18,7 +18,7 @@ function githubIssueText(dump, issueNumber) {
   if (!issue || typeof issue !== 'object') issue = { body: dump };
   const number = String(issueNumber ?? issue.number ?? '').replace(/^#/, '');
   if (!/^[1-9]\d*$/.test(number)) throw new Error('The GitHub issue has no number; pass it with --github-issue-number <n>');
-  const comments = (issue.comments ?? []).slice(-5).map((comment) => `${comment.author?.login ?? 'unknown'}: ${comment.body}`);
+  const comments = (Array.isArray(issue.comments) ? issue.comments : []).slice(-5).map((comment) => `${comment.author?.login ?? 'unknown'}: ${comment.body}`);
   const text = [issue.title, issue.body, ...(comments.length ? ['Comments (last five):', ...comments] : [])].map((part) => (part ?? '').trim()).filter(Boolean).join('\n\n');
   if (!text) throw new Error('The GitHub issue file is empty');
   const { text: safe, masked } = maskCredentials(text);
@@ -130,6 +130,10 @@ function readRun(runDir, cwd, env) {
   return { stages, dir, brief: readRequirements(dir), evidence: touched ? readEvidence(dir) : null };
 }
 
+function orElse(read, fallback) {
+  try { return read(); } catch { return fallback; }
+}
+
 function summaryOf({ cwd, env, profile, session, run: { dir, brief, evidence }, result, exitCode }) {
   const red = evidence?.red;
   const secrets = profile ? requiredSecrets(cwd, profile, env) : {};
@@ -142,7 +146,7 @@ function summaryOf({ cwd, env, profile, session, run: { dir, brief, evidence }, 
     numTurns: session.num_turns ?? null,
     totalCostUsd: session.total_cost_usd ?? null,
     logFile: session.logFile ?? null,
-    changedSpecs: profile ? uncommittedIn({ cwd, path: profile.testDir }) : [],
+    changedSpecs: profile ? orElse(() => uncommittedIn({ cwd, path: profile.testDir }), []) : [],
     specFile: result.specFile,
     reference: mask(evidence?.reference ?? brief?.reference ?? null),
     verdict: result.verdict ?? 'inconclusive',
@@ -151,7 +155,7 @@ function summaryOf({ cwd, env, profile, session, run: { dir, brief, evidence }, 
     dashboardDir: red?.dashboard && existsSync(red.dashboard) ? dirname(red.dashboard) : null,
     prBlock: red ? mask(prBlock(evidence)) : null,
     testDataOnly: Boolean(red) && profile.environments[red.environment]?.testDataOnly === true,
-    testCodeMatchesRed: red ? takeSnapshot({ cwd, profile, specName: specNameOf(result.specFile, profile), label: 'red', updateRef: false }).tree === red.snapshot : null,
+    testCodeMatchesRed: red ? orElse(() => takeSnapshot({ cwd, profile, specName: specNameOf(result.specFile, profile), label: 'red', updateRef: false }).tree === red.snapshot, null) : null,
     openConfirmations: mask(result.openConfirmations),
     failure: mask(result.failure),
     next: mask(result.next),

@@ -229,6 +229,21 @@ test('a red snapshot that cannot be rebuilt stops verification and says how to b
   assert.equal(JSON.parse(readFileSync(join(evidencePath, 'evidence.json'), 'utf8')).green, null);
 });
 
+test('a spec found by its reference but gone from disk is inconclusive, not a crash, when the red snapshot is lost', async () => {
+  await prepareRed();
+  loseRedSnapshot();
+  rmSync(specPath);
+  try {
+    const result = cli(verifyScript, ['--spec', 'DEMO-2'], { FIXTURE_FIXED: '1' });
+    assert.equal(result.status, 1);
+    const summary = output(result);
+    assert.equal(summary.result, 'inconclusive');
+    assert.match(summary.problem, /refs\/scenario-test\/demo-2-clean\/red/);
+  } finally {
+    writeFileSync(specPath, spec);
+  }
+});
+
 test('the pull request block gets its green line', async () => {
   await prepareRed();
   const result = cli(verifyScript, ['--spec', 'tests/demo-2-clean.spec.ts'], { FIXTURE_FIXED: '1' });

@@ -139,7 +139,7 @@ async function runUnlocked({ cwd = process.cwd(), spec, environment, replaceRed 
   const replacedProvedRed = (previous?.requirements || []).filter((item) => item.outcome === 'proved-red').filter((item) => summary.requirements.find((current) => current.id === item.id)?.outcome !== 'proved-red');
   if (replacedProvedRed.length && !replaceRed) return inconclusive(`This run would replace proved red requirements (${replacedProvedRed.map((item) => item.id).join(', ')}); rerun with --replace-red`, result.logFile, result.dashboardFile);
   const commit = commitOf(cwd);
-  const uncommitted = splitUncommitted(uncommittedFiles({ cwd, tree: snapshot.tree, commit, profile, specFile: spec }), report, { cwd, specFile: spec });
+  const uncommitted = splitUncommitted(uncommittedFiles({ cwd, tree: snapshot.tree, commit, profile, specFile: spec.replaceAll('\\', '/') }), report, { cwd, specFile: spec });
   updateSnapshotRef({ cwd, snapshot });
   const sourceLines = source.split(/\r?\n/);
   const safeTests = tests.map((fact) => safeFact(fact, selectedEnvironment.testDataOnly, secrets, sourceLines));

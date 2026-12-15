@@ -354,6 +354,20 @@ test('a summary that cannot be written makes the run an error', async () => {
   }
 });
 
+test('a summary is still written when git cannot read the checkout after the session', async () => {
+  const fx = await fixtureWithOneRed();
+  try {
+    const outcome = await headlessSession(fx, [saveBrief({ requirements: [{ id: 'R1', text: 'total', actual: '10' }] }), ...redCalls], {
+      argv: summaryArgv, after: `const fs = await import('node:fs'); fs.rmSync('.git', { recursive: true, force: true }); fs.writeFileSync('.git', 'gitdir: missing-git-dir\\n');`,
+    });
+    assert.deepEqual([outcome.exitCode, outcome.result.status], [0, 'complete']);
+    const summary = readSummary(fx);
+    assert.deepEqual([summary.ok, summary.verdict, summary.changedSpecs, summary.testCodeMatchesRed], [true, 'red-first', [], null]);
+  } finally {
+    fx.cleanup();
+  }
+});
+
 test('an option without its value is refused', async () => {
   const { runHeadless } = await import('./headless.mjs');
   for (const argv of [['DEMO-3', '--summary-file'], ['--slack-file', '--summary-file', 'x'], ['--github-issue-file']]) {
@@ -370,6 +384,12 @@ test('a GitHub issue dump becomes a GH reference with its credentials masked', (
   assert.doesNotMatch(prompt, /hunter2secret|ghp_/);
   assert.match(promptFor({ githubIssue: 'Total is wrong\nShows 10', issueNumber: '#45' }), /GitHub issue GH-45: Total is wrong\nShows 10/);
   assert.match(promptFor({ githubIssue: '{"title":"No number","body":null}', issueNumber: '45' }), /GitHub issue GH-45: No number/);
+});
+
+test('a GitHub issue from the REST API, where comments is a count, keeps its title and text', () => {
+  const prompt = promptFor({ githubIssue: JSON.stringify({ number: 7, title: 'Total is wrong', body: 'Shows 10', comments: 3 }) });
+  assert.match(prompt, /GitHub issue GH-7: Total is wrong\n\nShows 10\n/);
+  assert.doesNotMatch(prompt, /Comments/);
 });
 
 test('a GitHub issue without a number or a text is refused', () => {

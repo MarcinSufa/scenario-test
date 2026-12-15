@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 const LOGO_TYPES = { '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
@@ -24,23 +24,26 @@ function realFileInside(root, path, extensions) {
   const inside = relative(realpathSync(root), file);
   if (inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) throw new Error('it links outside the repository');
   if (!extensions.includes(extensionOf(file))) throw new Error(`it links to a file that is not ${extensions.join(', ')}`);
+  if (!statSync(file).isFile()) throw new Error('it is not a file');
   return file;
 }
 
+const fontFile = (root, themeFile, path) => realFileInside(root, join(dirname(themeFile), decodeURIComponent(path.trim())), Object.keys(FONT_TYPES));
+
 function embedFonts(css, themeFile, root) {
   return css.replace(FONT_ADDRESS, (address, quote, path) => readOr('font', path, () => {
-    const file = realFileInside(root, join(dirname(themeFile), decodeURIComponent(path.trim())), Object.keys(FONT_TYPES));
+    const file = fontFile(root, themeFile, path);
     return `url("data:${FONT_TYPES[extensionOf(file)]};base64,${readFileSync(file).toString('base64')}")`;
   }) ?? address);
 }
 
 function realBrandFile(cwd, field, path) {
   const file = realFileInside(cwd, path, BRAND_FILES[field]);
-  const content = readFileSync(file, 'utf8');
   if (field === 'themeCss') {
+    const content = readFileSync(file, 'utf8');
     if (OUTSIDE_ADDRESS.test(content)) console.warn(`dashboard themeCss ${path} names an outside address (@import or url); the dashboard blocks it, so use a font file in the repository or a data: URI`);
-    // Only for its warnings: the reporter embeds the fonts, but its output stays in the log file.
-    embedFonts(content, file, cwd);
+    // Only for the warnings: the reporter embeds the fonts, but its output stays in the log file.
+    for (const [, , font] of content.matchAll(FONT_ADDRESS)) readOr('font', font, () => fontFile(cwd, file, font));
   }
   return file;
 }
