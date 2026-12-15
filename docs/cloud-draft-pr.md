@@ -7,7 +7,7 @@
 | `agent` | Read the repository | Runs `headless.mjs`, packs the dashboard, hands over the spec and `summary.json` |
 | `draft-pr` | Write contents and pull requests | Checks the spec path, commits only that file to `scenario-test/<reference>`, opens the draft |
 
-An inconclusive run, or one without a spec, opens nothing and writes the reason to the run's summary page.
+An inconclusive run, a blocked or crashed one, or one without a spec opens nothing and writes the reason to the run's summary page.
 
 ## Set it up
 
@@ -28,7 +28,7 @@ Uncomment the `issues` trigger. The run starts only on the label `scenario-test`
 
 - **The ticket text is untrusted.** It steers an agent that has a shell. The agent job therefore holds no token that can write to the repository, but it does hold the API key or the subscription token, the Jira token and the test account. Use keys with a spending limit and accounts with few rights. A subscription token is valid for a year and has no spending limit of its own, so use it only where you trust everyone who can start a run.
 - **The spec is code written by that agent.** Read it before you run it or mark the draft as ready. A manipulated session can also write a false summary, so the evidence in the pull request helps a review and does not replace it.
-- **The dashboard shows whatever the app showed.** Videos and screenshots are not masked. It is uploaded only when the red environment has `"testDataOnly": true`, as the profile said before the session started. Set that only when the account sees test data and nothing else. Anyone who can read the repository can download artifacts, and in a public repository that is everyone signed in to GitHub. They are deleted after 14 days.
+- **The dashboard shows whatever the app showed.** Videos and screenshots are not masked. It is uploaded only when every environment in the committed profile has `"testDataOnly": true`; the workflow reads that before the agent starts, because the agent can rewrite the profile and the summary. Set that only when the account sees test data and nothing else. Anyone who can read the repository can download artifacts, and in a public repository that is everyone signed in to GitHub. They are deleted after 14 days.
 - **Other workflows do not start.** A pull request created with the default `GITHUB_TOKEN` does not trigger `push` or `pull_request` workflows, so your checks do not run on it by themselves. Push a commit to the branch, or close and reopen the pull request as a person.
 - **Only plain spec paths are accepted.** Folder and file names may use letters, digits, `_`, `.` and `-`, must not start with `.` or `-`, and must be inside `testDir`. Anything else fails the job.
 

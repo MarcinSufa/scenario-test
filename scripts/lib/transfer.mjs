@@ -1,9 +1,10 @@
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { lastProbePath, readLastProbe, readProbeRecord } from '../probe.mjs';
-import { assertSafeRelativePath, evidenceDir, homeDir, skippedSetup, specNameOf, withSpecLock } from './context.mjs';
+import { assertSafeRelativePath, evidenceDir, homeDir, requiredSecrets, skippedSetup, specNameOf, withSpecLock } from './context.mjs';
 import { assertEvidenceSpec, isReasoning, readEvidence, readRequirements, validateBrief, writeEvidence, writeRequirements } from './evidence.mjs';
+import { maskDeep } from './privacy.mjs';
 import { git, hasCommit, updateSnapshotRef } from './snapshot.mjs';
 
 const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -86,11 +87,12 @@ export async function exportEvidence({ cwd, profile, spec, out, env = process.en
     const brief = readRequirements(dir);
     const probes = Object.keys(profile.environments).map((name) => [name, readLastProbe(cwd, name, env)]).filter(([, record]) => record);
     const manifest = { version: 1, specFile, reference: brief.reference, exportedAt: new Date().toISOString(), redCommit, redSnapshot, probes: probes.map(([name]) => name) };
+    const secrets = requiredSecrets(cwd, profile, env);
     const portable = withoutHomePaths({ ...evidence, specFile, red: withoutLocalFiles(evidence.red), green: withoutLocalFiles(evidence.green) }, env);
     const contents = [
       ['manifest.json', json(manifest)],
-      ['requirements.json', json({ ...brief, specFile })],
-      ['evidence.json', json(portable)],
+      ['requirements.json', json(maskDeep({ ...brief, specFile }, secrets))],
+      ['evidence.json', json(maskDeep(portable, secrets))],
       ...probes.map(([name, record]) => [`probes/${name}.json`, json(record)]),
       ['red.bundle', await bundleOf(cwd, redSnapshot)],
     ];
@@ -199,6 +201,18 @@ function unpackBundle(scratchGit, bundle, tree) {
   if (bundledTree !== tree) throw new Error('red.bundle does not hold the red snapshot that evidence.json names');
 }
 
+function savedState(cwd, dir, ref) {
+  const files = ['requirements.json', 'evidence.json'].map((name) => join(dir, name)).map((path) => [path, existsSync(path) ? readFileSync(path) : null]);
+  const oid = git(cwd, ['for-each-ref', '--format=%(objectname)', ref]).trim();
+  return () => {
+    for (const [path, bytes] of files) {
+      if (!bytes) rmSync(path, { force: true });
+      else if (!existsSync(path) || !readFileSync(path).equals(bytes)) writeFileSync(path, bytes);
+    }
+    git(cwd, oid ? ['update-ref', ref, oid] : ['update-ref', '-d', ref]);
+  };
+}
+
 export async function importEvidence({ cwd, profile, from, replace = false, env = process.env }) {
   const { specFile, brief, evidence, probes, bundle: bundleBytes } = readFolder(resolve(cwd, from), profile);
   const specName = specNameOf(specFile, profile);
@@ -211,15 +225,23 @@ export async function importEvidence({ cwd, profile, from, replace = false, env 
       assertEvidenceSpec(dir, specFile);
       if (readEvidence(dir)?.red && !replace) throw new Error(`This clone already has a red run for ${specFile}; use --replace to overwrite it`);
       git(cwd, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', repository, BUNDLE_REF]);
-      updateSnapshotRef({ cwd, snapshot: { ref: `refs/scenario-test/${specName}/red`, tree } });
-      for (const [name, record] of probes) {
-        if (readLastProbe(cwd, name, env)) continue;
-        const path = lastProbePath(cwd, name, env);
-        mkdirSync(dirname(path), { recursive: true });
-        writeFileSync(path, json(record), 'utf8');
+      const ref = `refs/scenario-test/${specName}/red`;
+      const restore = savedState(cwd, dir, ref);
+      let evidenceFile;
+      try {
+        updateSnapshotRef({ cwd, snapshot: { ref, tree } });
+        for (const [name, record] of probes) {
+          if (readLastProbe(cwd, name, env)) continue;
+          const path = lastProbePath(cwd, name, env);
+          mkdirSync(dirname(path), { recursive: true });
+          writeFileSync(path, json(record), 'utf8');
+        }
+        writeRequirements(dir, brief, { replace, profile });
+        evidenceFile = writeEvidence(dir, evidence);
+      } catch (error) {
+        restore();
+        throw error;
       }
-      writeRequirements(dir, brief, { replace, profile });
-      const evidenceFile = writeEvidence(dir, evidence);
       const redCommitAvailable = hasCommit({ cwd, commit: evidence.red.commit });
       return { specFile, reference: brief.reference, redCommitAvailable, evidenceFile };
     });

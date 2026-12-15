@@ -2,10 +2,10 @@ import { spawn } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { evidenceDir, homeDir, loadProfile, specNameOf } from './lib/context.mjs';
+import { evidenceDir, homeDir, loadProfile, requiredSecrets, specNameOf } from './lib/context.mjs';
 import { assertEvidenceSpec, prBlock, readEvidence, readRequirements } from './lib/evidence.mjs';
 import { exitCodeOf, outcomeOf } from './lib/outcome.mjs';
-import { maskCredentials } from './lib/privacy.mjs';
+import { maskCredentials, maskDeep } from './lib/privacy.mjs';
 import { uncommittedIn, takeSnapshot } from './lib/snapshot.mjs';
 
 const USAGE = 'Usage: node scripts/headless.mjs <Jira key or link | scenario sentence> | --slack-file <file with the pasted post> | --github-issue-file <gh issue view JSON or text> [--github-issue-number <n>]; add --summary-file <path> for a JSON summary';
@@ -130,8 +130,10 @@ function readRun(runDir, cwd, env) {
   return { stages, dir, brief: readRequirements(dir), evidence: touched ? readEvidence(dir) : null };
 }
 
-function summaryOf({ cwd, profile, session, run: { dir, brief, evidence }, result, exitCode }) {
+function summaryOf({ cwd, env, profile, session, run: { dir, brief, evidence }, result, exitCode }) {
   const red = evidence?.red;
+  const secrets = profile ? requiredSecrets(cwd, profile, env) : {};
+  const mask = (value) => maskDeep(value, secrets);
   return {
     ok: exitCode === 0,
     exitCode,
@@ -142,17 +144,17 @@ function summaryOf({ cwd, profile, session, run: { dir, brief, evidence }, resul
     logFile: session.logFile ?? null,
     changedSpecs: profile ? uncommittedIn({ cwd, path: profile.testDir }) : [],
     specFile: result.specFile,
-    reference: evidence?.reference ?? brief?.reference ?? null,
+    reference: mask(evidence?.reference ?? brief?.reference ?? null),
     verdict: result.verdict ?? 'inconclusive',
     counts: evidence?.counts ?? null,
     evidenceDir: dir ?? null,
     dashboardDir: red?.dashboard && existsSync(red.dashboard) ? dirname(red.dashboard) : null,
-    prBlock: red ? prBlock(evidence) : null,
+    prBlock: red ? mask(prBlock(evidence)) : null,
     testDataOnly: Boolean(red) && profile.environments[red.environment]?.testDataOnly === true,
     testCodeMatchesRed: red ? takeSnapshot({ cwd, profile, specName: specNameOf(result.specFile, profile), label: 'red', updateRef: false }).tree === red.snapshot : null,
-    openConfirmations: result.openConfirmations,
-    failure: result.failure,
-    next: result.next,
+    openConfirmations: mask(result.openConfirmations),
+    failure: mask(result.failure),
+    next: mask(result.next),
   };
 }
 
@@ -192,7 +194,7 @@ export async function runHeadless({ argv, cwd = process.cwd(), env = process.env
     const exitCode = exitCodeOf(result.status);
     if (summaryFile) {
       mkdirSync(dirname(summaryFile), { recursive: true });
-      writeFileSync(summaryFile, `${JSON.stringify(summaryOf({ cwd, profile, session, run, result, exitCode }), null, 2)}\n`, 'utf8');
+      writeFileSync(summaryFile, `${JSON.stringify(summaryOf({ cwd, env, profile, session, run, result, exitCode }), null, 2)}\n`, 'utf8');
     }
     return { exitCode, resultFile, result };
   } catch (error) {

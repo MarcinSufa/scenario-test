@@ -54,6 +54,11 @@ jobs:
       - name: Move the plugin out of the checkout
         run: mv scenario-test-plugin "$RUNNER_TEMP/scenario-test-plugin"
 
+      # Read before the agent runs: the agent has a shell and can rewrite the profile and the summary.
+      - name: Read the profile before the agent runs
+        id: profile
+        run: echo "test-data-only=$(jq -r '(.environments // {}) | length > 0 and all(.[]; .testDataOnly == true)' .scenario-test/profile.json)" >> "$GITHUB_OUTPUT"
+
       - name: Run the scenario
         env:
           SOURCE: ${{ inputs.source }}
@@ -79,18 +84,22 @@ jobs:
 
       - name: Collect the results
         id: collect
+        env:
+          TEST_DATA_ONLY: ${{ steps.profile.outputs.test-data-only }}
         run: |
           summary="$RUNNER_TEMP/summary.json"
           scripts="$RUNNER_TEMP/scenario-test-plugin/scripts"
           mkdir -p "$RUNNER_TEMP/handoff"
           cp "$summary" "$RUNNER_TEMP/handoff/summary.json"
           spec="$(jq -r '.specFile // empty' "$summary")"
-          if [ -n "$spec" ] && [ -f "$spec" ]; then
+          case "$spec" in /* | -* | *..*) spec= ;; esac
+          if [ -n "$spec" ] && [ -f "$spec" ] && [ ! -L "$spec" ] && [[ "$(realpath -- "$spec")" == "$PWD"/* ]]; then
             cp -- "$spec" "$RUNNER_TEMP/handoff/spec"
             node "$scripts/evidence.mjs" export --spec "$spec" --out "$RUNNER_TEMP/evidence" || echo "::warning::The evidence was not exported"
           fi
-          # The dashboard shows whatever the app showed, so it leaves this runner only for testDataOnly: true.
-          dashboard="$(jq -r 'if .testDataOnly == true then .dashboardDir // empty else empty end' "$summary")"
+          # The dashboard shows whatever the app showed, so it leaves this runner only when every environment is testDataOnly: true.
+          dashboard=
+          if [ "$TEST_DATA_ONLY" = true ]; then dashboard="$(jq -r 'if .testDataOnly == true then .dashboardDir // empty else empty end' "$summary")"; fi
           if [ -n "$dashboard" ]; then
             node "$scripts/single-file.mjs" "$dashboard" --out "$RUNNER_TEMP/dashboard.html" || echo "::warning::The dashboard was not packed"
           fi
@@ -173,6 +182,11 @@ jobs:
           case "$verdict" in
             red-first | partial | defect-found | holds) ;;
             *) no_pr "The run is inconclusive, so there is nothing to review yet."; exit 0 ;;
+          esac
+          status="$(field .status)"
+          case "$status" in
+            complete | needs-person) ;;
+            *) no_pr "The run ended with status $status, so its verdict comes from earlier evidence and is not trusted."; exit 0 ;;
           esac
           spec="$(field .specFile)"
           if [ -z "$spec" ]; then no_pr "The run wrote no spec."; exit 0; fi

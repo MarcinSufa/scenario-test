@@ -157,7 +157,7 @@ The page has a light and a dark mode. To show your team's name, logo and colours
 - Raw Playwright output may hold logged data, so the scripts keep it in the local evidence folder and give the model only outcomes, step titles and file paths. Failure messages and page snapshots reach the model only for an environment the profile marks as test data only.
 - Credentials pasted into a Jira ticket are masked on the token route. Text pasted into the chat is not, so the agent flags any credential it sees and advises rotating it.
 - Every run records video and keeps any failure screenshots, and they show whatever the app showed. Dashboard text is masked for known credential values, images and video are not. Watch the dashboard before sharing it outside the team.
-- An exported evidence folder holds the requirements, the evidence, the last probe records and a git bundle of the red snapshot. Raw logs, reports, videos, page snapshots and the dashboard stay out. The bundle contains the repository's test code, so share the folder only with people who may read the repository.
+- An exported evidence folder holds the requirements, the evidence, the last probe records and a git bundle of the red snapshot. Values of the variables the profile requires are masked in its text, as in the headless summary. Raw logs, reports, videos, page snapshots and the dashboard stay out. The bundle contains the repository's test code, so share the folder only with people who may read the repository.
 - The plugin writes requirements and file names in its own words and copies no customer names, e-mails or order numbers from the source.
 
 ## Requirements

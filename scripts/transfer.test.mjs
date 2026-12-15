@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -373,6 +373,37 @@ test('unsafe spec path, mismatched bundle tree, and existing red are refused wit
   for (const [path, contents] of before) assert.deepEqual(readFileSync(path), contents);
   const replaced = importFolder(target, out, true);
   assert.equal(replaced.status, 0, replaced.stderr);
+});
+
+test('export masks the values of the variables the profile requires', async () => {
+  const source = makeFixture();
+  await prepareRed(source, { ...requirements, requirements: [{ ...requirements.requirements[0], text: 'total for fixture-user-value' }, requirements.requirements[1]] });
+  const out = join(transferRoot(), 'export');
+  const exported = exportFolder(source, out);
+  assert.equal(exported.status, 0, exported.stderr);
+  for (const name of ['requirements.json', 'evidence.json']) assert.doesNotMatch(readFileSync(join(out, name), 'utf8'), /fixture-user-value/, name);
+  assert.match(readFileSync(join(out, 'requirements.json'), 'utf8'), /\[masked\]/);
+});
+
+test('a replacement import that fails after it started leaves the earlier proof and red ref as they were', { skip: process.getuid?.() === 0 && 'root ignores read-only files' }, async () => {
+  const source = makeFixture();
+  const target = cloneTarget(source);
+  await prepareRed(source);
+  const out = join(transferRoot(), 'export');
+  assert.equal(exportFolder(source, out).status, 0);
+  assert.equal(importFolder(target, out).status, 0);
+  const dir = evidencePath(target);
+  const before = readFileSync(join(dir, 'evidence.json'), 'utf8');
+  const ref = git(target.dir, ['for-each-ref', 'refs/scenario-test']);
+  chmodSync(join(dir, 'requirements.json'), 0o444);
+  try {
+    const failed = importFolder(target, out, true);
+    assert.equal(failed.status, 1, failed.stdout);
+  } finally {
+    chmodSync(join(dir, 'requirements.json'), 0o644);
+  }
+  assert.equal(readFileSync(join(dir, 'evidence.json'), 'utf8'), before);
+  assert.equal(git(target.dir, ['for-each-ref', 'refs/scenario-test']), ref);
 });
 
 test('export refuses a nonempty destination and an absent red run', async () => {

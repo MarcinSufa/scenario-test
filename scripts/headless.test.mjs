@@ -290,6 +290,19 @@ test('the summary names an unconfirmed red and says when the spec was edited aft
   }
 });
 
+test('the summary masks the values of the variables the profile requires', async () => {
+  const fx = await fixtureWithOneRed();
+  try {
+    await headlessSession(fx, [saveBrief({ requirements: [{ id: 'R1', text: 'total for fixture-user-value' }] }), ...redCalls], { argv: summaryArgv });
+    const summary = readSummary(fx);
+    assert.equal(summary.openConfirmations[0].requirement, 'R1');
+    assert.doesNotMatch(JSON.stringify(summary), /fixture-user-value/);
+    assert.match(JSON.stringify(summary.openConfirmations), /\[masked\]/);
+  } finally {
+    fx.cleanup();
+  }
+});
+
 test('testDataOnly follows the profile as it was before the session', async () => {
   const fx = await fixtureWithOneRed();
   try {

@@ -145,6 +145,15 @@ test('an inconclusive run and a run without a spec open no pull request and say 
   }
 });
 
+test('a blocked or crashed run opens no pull request, even with a verdict left from earlier evidence', { skip }, () => {
+  for (const status of ['blocked', 'error']) {
+    const pr = openPr({ ...proved, status });
+    assert.equal(pr.result.status, 0, pr.result.stderr);
+    assert.deepEqual(pr.branches(), [], status);
+    assert.match(pr.stepSummary(), /## No pull request/);
+  }
+});
+
 test('a spec path that is not a spec inside the test directory is refused', { skip }, () => {
   for (const specFile of ['../evil.spec.ts', 'tests/../../evil.spec.ts', 'tests/../.github/workflows/x.spec.ts', '/etc/evil.spec.ts', 'C:/evil.spec.ts', '.github/workflows/ci.yml', 'tests/ci.yml', 'other/a.spec.ts', 'tests/$(touch pwned).spec.ts', '--force.spec.ts', 'tests/a.spec.ts\ntests/b.spec.ts', 'tests2/a.spec.ts']) {
     const pr = openPr({ ...proved, specFile });
@@ -199,7 +208,9 @@ test('a spec that is already there opens nothing, and a refused pull request fai
   assert.match(refused.stepSummary(), /allows GitHub Actions to create pull requests/);
 });
 
-function agentRun(summary, env = {}, event = {}) {
+const testDataProfile = { testDir: 'tests', environments: { dev: { testDataOnly: true } } };
+
+function agentRun(summary, env = {}, event = {}, profile = testDataProfile) {
   const box = runner();
   const scripts = join(box.temp, 'scenario-test-plugin', 'scripts');
   write(join(box.temp, 'event.json'), JSON.stringify(event));
@@ -210,8 +221,15 @@ writeFileSync(argv[argv.indexOf('--summary-file') + 1], ${JSON.stringify(JSON.st
 process.exit(3);`);
   for (const name of ['evidence.mjs', 'single-file.mjs']) write(join(scripts, name), `import { writeFileSync } from 'node:fs'; writeFileSync(process.argv[process.argv.indexOf('--out') + 1], 'x');`);
   write(join(box.repo, proved.specFile), '// new spec\n');
+  write(join(box.repo, '..', 'outside.spec.ts'), 'secret\n');
+  if (profile) write(join(box.repo, '.scenario-test', 'profile.json'), JSON.stringify(profile));
+  const output = join(box.temp, 'github-output');
+  write(output, '');
+  const read = box.run(bodyOf(agentJob, 'Read the profile before the agent runs'), { GITHUB_OUTPUT: output });
+  assert.equal(read.status, 0, read.stderr);
+  const testDataOnly = readFileSync(output, 'utf8').match(/^test-data-only=(.*)$/m)?.[1] ?? '';
   for (const name of ['Run the scenario', 'Collect the results']) {
-    const result = box.run(bodyOf(agentJob, name), { GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_EVENT_PATH: join(box.temp, 'event.json'), ...env });
+    const result = box.run(bodyOf(agentJob, name), { GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_EVENT_PATH: join(box.temp, 'event.json'), TEST_DATA_ONLY: testDataOnly, ...env });
     assert.equal(result.status, 0, result.stderr);
   }
   return { ...box, argv: JSON.parse(readFileSync(join(box.repo, '..', 'argv.json'), 'utf8')), made: (name) => existsSync(join(box.temp, name)) };
@@ -225,6 +243,27 @@ test('the agent job passes the source as one argument and hands over the spec, a
   assert.deepEqual(['handoff/summary.json', 'dashboard.html', 'evidence'].map(run.made), [true, true, true]);
   const real = agentRun({ ...proved, dashboardDir: 'somewhere', testDataOnly: false }, { SOURCE: source });
   assert.equal(real.made('dashboard.html'), false);
+});
+
+test('the dashboard leaves the runner only when the profile read before the agent ran says every environment holds test data', { skip }, () => {
+  const lying = { ...proved, dashboardDir: 'somewhere', testDataOnly: true };
+  for (const profile of [{ testDir: 'tests', environments: { dev: { testDataOnly: true }, prod: { testDataOnly: false } } }, { testDir: 'tests', environments: {} }, { testDir: 'tests' }]) {
+    assert.equal(agentRun(lying, {}, {}, profile).made('dashboard.html'), false, JSON.stringify(profile));
+  }
+});
+
+test('the agent job hands over no file whose path leaves the checkout', { skip }, () => {
+  const outside = join(tmpdir(), `outside-${process.pid}.spec.ts`);
+  writeFileSync(outside, 'secret\n');
+  try {
+    for (const specFile of [outside, '../outside.spec.ts', 'tests/../../outside.spec.ts']) {
+      const run = agentRun({ ...proved, specFile });
+      assert.equal(run.made('handoff/spec'), false, specFile);
+      assert.equal(run.made('evidence'), false, specFile);
+    }
+  } finally {
+    rmSync(outside, { force: true });
+  }
 });
 
 test('a labelled issue reaches the agent as a file with its number, title and text', { skip }, () => {
