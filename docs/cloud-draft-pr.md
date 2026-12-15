@@ -13,7 +13,7 @@ An inconclusive run, a blocked or crashed one, or one without a spec opens nothi
 
 1. Commit a profile as `.scenario-test/profile.json` ([fields](../skills/scenario-test/profile.md)). The red environment must be reachable from the runner, or be started by your Playwright config.
 2. Copy the workflow to `.github/workflows/` on the default branch, at the root of a repository that has `package-lock.json`.
-3. Set `SCENARIO_TEST_REF` to a release tag or commit that has `--summary-file`. The README gives no version for installing the plugin, and `v0.2.1` is too old; until you set it, the checkout of the plugin fails.
+3. `SCENARIO_TEST_REF` names the plugin release the agent runs, `v0.3.0` or later. Raise it when you want a newer release.
 4. Give Claude a way to sign in: either the secret `ANTHROPIC_API_KEY`, or a subscription token. For the token, run `claude setup-token` on your machine, save the result as the secret `CLAUDE_CODE_OAUTH_TOKEN`, and swap the two lines in the workflow. Keep only one of them, because the key wins when both are set.
 5. For Jira add `JIRA_BASE_URL`, `JIRA_EMAIL` and `JIRA_API_TOKEN`. Add the variables your profile lists in `requires`. While the plugin repository is private, add `SCENARIO_TEST_TOKEN`, a token that can only read it.
 6. Turn on **Settings > Actions > General > Allow GitHub Actions to create and approve pull requests**. Without it the branch is pushed, but the pull request is refused and the job fails with that reason.

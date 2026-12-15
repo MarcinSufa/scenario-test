@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -177,6 +177,24 @@ test('a profile whose test directory is the repository root accepts a spec anywh
       assert.equal(pr.result.status, 1, `${testDir} ${specFile}`);
       assert.deepEqual(pr.branches(), [], `${testDir} ${specFile}`);
     }
+  }
+});
+
+test('a spec whose directory in the checkout is a link is refused, so the copy cannot land outside the checkout', { skip }, () => {
+  for (const link of ['tests/cart', 'tests']) {
+    let outside;
+    const prepare = ({ repo }) => {
+      outside = mkdtempSync(join(tmpdir(), 'draft pr outside '));
+      roots.push(outside);
+      rmSync(join(repo, link), { recursive: true, force: true });
+      mkdirSync(dirname(join(repo, link)), { recursive: true });
+      symlinkSync(outside, join(repo, link), 'junction');
+    };
+    const pr = openPr(proved, { prepare });
+    assert.equal(pr.result.status, 1, link);
+    assert.deepEqual(readdirSync(outside), [], link);
+    assert.deepEqual(pr.branches(), [], link);
+    assert.match(pr.stepSummary(), /was refused/, link);
   }
 });
 

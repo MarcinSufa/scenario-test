@@ -173,10 +173,11 @@ The page has a light and a dark mode. To show your team's name, logo and colours
 
 ```sh
 npm install
+npx playwright install chromium
 npm test
 ```
 
-The tests use fixture Playwright reports and a small fixture project in `scripts/__fixtures__/`, so they need no browser. Set `SCENARIO_TEST_BROWSER=1` to also run the probe against a real Chromium.
+The tests use fixture Playwright reports and a small fixture project in `scripts/__fixtures__/`. Some of them render the dashboard and its media in Chromium, so install it once as above. Set `SCENARIO_TEST_BROWSER=1` to also run the probe against a real Chromium.
 
 The images in `docs/assets/` are rendered from HTML in `docs/assets/src/`, in light and dark versions:
 
