@@ -8,7 +8,7 @@ import { main as checkSpecMain } from '../../scripts/check-spec.mjs';
 
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const skillDir = join(root, 'skills', 'scenario-test');
-const skillFiles = ['SKILL.md', 'spec-shape.md', 'outcomes.md', 'privacy.md', 'profile.md', 'cause.md'];
+const skillFiles = ['SKILL.md', 'spec-shape.md', 'outcomes.md', 'privacy.md', 'profile.md', 'cause.md', 'notes.md'];
 
 function readSkillFiles() {
   return skillFiles.map((name) => [name, readFileSync(join(skillDir, name), 'utf8')]);

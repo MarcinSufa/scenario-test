@@ -1,4 +1,4 @@
-import { bugReport, expectedAndReceived, expectedArithmetic, firstFailingCheck, firstFailingCheckpoint, firstFieldDifference, formatCents, stepBugReport, type Card, type Checkpoint, type StepCheck } from './evidence';
+import { bugReport, expectedAndReceived, expectedArithmetic, firstFailingCheck, firstFailingCheckpoint, firstFieldDifference, formatCents, plainFailure, stepBugReport, type Card, type Checkpoint, type StepCheck } from './evidence';
 import type { Brand } from '../scripts/lib/branding.mjs';
 import { maskCredentials } from '../scripts/lib/privacy.mjs';
 import { outline, type Range, type SourceOutline, type Token, type TokenKind } from './source';
@@ -294,8 +294,13 @@ function stepRow(card: Card, check: StepCheck, inView: Shown): string {
   const g: Group = check.passed ? 'passed' : 'failed';
   const detail = check.passed || !check.error
     ? ''
-    : `\n          <tr class="cp-detail"><td colspan="4"><pre class="out">${esc(check.error)}</pre></td></tr>`;
-  return `<tr class="cp cp--${check.passed ? 'match' : 'mismatch'}"${rowAttrs(id, check.n, line)}${t === undefined ? '' : ` data-t="${t}"`}><td class="cp__n num">${check.n}</td><td>${esc(check.title)}${lineLink(id, line)}</td><td class="cp__res"><span>${icon(g)}${check.passed ? 'Passed' : 'Failed'}</span></td><td class="num">${seek}</td></tr>${detail}`;
+    : `\n          <tr class="cp-detail"><td colspan="4"><details class="cp-err"><summary>${slot('failure', `${id} ${check.n}`, `<span class="cp-err__say">${esc(plainFailure(check.error))}</span>`)}<span class="cp-err__more">Show details</span></summary><pre class="out">${esc(check.error)}</pre></details></td></tr>`;
+  return `<tr class="cp cp--${check.passed ? 'match' : 'mismatch'}"${rowAttrs(id, check.n, line)}${t === undefined ? '' : ` data-t="${t}"`}><td class="cp__n num">${check.n}</td><td>${slot('note', `${id} ${check.n}`, `<span class="cp__say">${esc(check.title)}</span>`)}${lineLink(id, line)}</td><td class="cp__res"><span>${icon(g)}${check.passed ? 'Passed' : 'Failed'}</span></td><td class="num">${seek}</td></tr>${detail}`;
+}
+
+// A coding agent fills these slots after the run with scripts/describe.mjs; the default content stays when it does not.
+function slot(kind: 'note' | 'failure', key: string, content: string): string {
+  return `<!--scenario-test:${kind} ${key}-->${content}<!--/scenario-test:${kind} ${key}-->`;
 }
 
 function stepUnreachedRow(id: string, u: Unreached, inView: Shown): string {
@@ -756,7 +761,12 @@ function causeSlot(kind: 'tab' | 'panel', id: string): string {
 }
 
 function cardIndex(cards: Card[]): string {
-  const index = cards.map((c) => ({ id: c.id, title: c.testTitle ?? c.title, project: c.project || null }));
+  const index = cards.map((c) => ({
+    id: c.id,
+    title: c.testTitle ?? c.title,
+    project: c.project || null,
+    steps: c.checks.map((s) => ({ n: s.n, title: s.title, line: s.line ?? null, passed: s.passed, ...(s.error ? { error: s.error } : {}) })),
+  }));
   return `<script type="application/json" id="scenario-test-cards">${JSON.stringify(index).replace(/</g, '\\u003c')}</script>`;
 }
 
@@ -1154,6 +1164,14 @@ kbd{font-family:var(--mono);font-size:11px;padding:0 4px;border:1px solid var(--
 .cp--decision .cp__res span{color:var(--warn-ink)}
 .cp--decision>td:first-child{box-shadow:inset 3px 0 0 var(--warn)}
 .cp__why{display:block;font-size:12px;color:var(--muted)}
+.cp__more>summary{cursor:pointer;list-style:none}.cp__more>summary::-webkit-details-marker{display:none}
+.cp__more>summary::after{content:"code";margin-left:6px;font-size:12px;font-weight:400;color:var(--link)}
+.cp__more[open]>summary::after{content:"hide code"}
+.cp__code{display:block;margin-top:4px;font:12px/1.45 var(--mono);font-weight:400;color:var(--muted);overflow-wrap:anywhere}
+.cp-err>summary{cursor:pointer;list-style:none;font-weight:600}.cp-err>summary::-webkit-details-marker{display:none}
+.cp-err__more{margin-left:8px;font-size:12px;font-weight:400;color:var(--link)}
+.cp-err[open] .cp-err__more{font-size:0}.cp-err[open] .cp-err__more::after{content:"Hide details";font-size:12px}
+.cp-err>.out{margin-top:8px}
 .cps tr.is-playing>td{background:var(--sel-bg)}
 .cps tr.is-playing>td:first-child{box-shadow:inset 3px 0 0 var(--sel)}
 .seek{height:26px;padding:0 8px;border:1px solid var(--ctl);border-radius:var(--radius-sm);background:var(--bg);font-variant-numeric:tabular-nums;cursor:pointer}
@@ -1499,10 +1517,11 @@ const APP_SCRIPT = String.raw`
   function nextFailed(){var f=$$('.row[data-outcome="failed"]').filter(function(r){return !r.hidden});if(!f.length)return;var i=f.indexOf(current());var nx=f[(i+1)%f.length];select($('a',nx).hash.slice(1));$('a',nx).focus()}
   function keepInBox(el){var b=el.closest('.scroll,.chapters');if(!b)return;var r=el.getBoundingClientRect(),q=b.getBoundingClientRect();if(r.top<q.top||r.bottom>q.bottom)b.scrollTop+=r.top-q.top-q.height/3}
   function mmss(s){s=Math.max(0,Math.floor(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
-  function stepName(tr){return 'step '+tr.cells[0].textContent+', '+tr.cells[1].firstChild.textContent}
+  function stepText(tr){var c=tr.cells[1],s=$('.cp__say',c);return (s||c.firstChild).textContent}
+  function stepName(tr){return 'step '+tr.cells[0].textContent+', '+stepText(tr)}
   function nowPanel(art,rows,tr){
     var p=$('.vid__now',art);if(!p||!tr)return;var nx=rows[rows.indexOf(tr)+1];
-    $('.vid__now-t',p).textContent='Step '+tr.cells[0].textContent+' of '+p.dataset.total+': '+tr.cells[1].firstChild.textContent;
+    $('.vid__now-t',p).textContent='Step '+tr.cells[0].textContent+' of '+p.dataset.total+': '+stepText(tr);
     $('.vid__now-time',p).textContent=mmss(+tr.dataset.t);
     $('.vid__now-res',p).textContent=tr.classList.contains('cp--mismatch')?'Failed':'Passed';
     $('.vid__now-next',p).textContent=nx?'Next: '+stepName(nx):'Last step in the video';

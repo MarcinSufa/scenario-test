@@ -6,7 +6,7 @@ const PROVED = ['red-matches-ticket', 'proved-red-person'];
 const CONFIDENCE = ['low', 'medium', 'high'];
 const FIELDS = ['test', 'project', 'summary', 'confidence', 'locations', 'basis', 'check'];
 
-function text(value, name, max) {
+export function text(value, name, max) {
   if (typeof value !== 'string' || !value.trim()) throw new Error(`${name} must be a non-empty string`);
   if (value.length > max) throw new Error(`${name} is longer than ${max} characters`);
   return maskCredentials(value.trim()).text;
@@ -57,7 +57,7 @@ export function validateCause(input, { tests, cwd }) {
   };
 }
 
-function esc(value) {
+export function esc(value) {
   return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
@@ -86,19 +86,24 @@ function causePanel(id, cause) {
     </div>`;
 }
 
-function fill(html, kind, id, content) {
-  const open = `<!--scenario-test:cause-${kind} ${id}-->`;
-  const close = `<!--/scenario-test:cause-${kind} ${id}-->`;
+export function fill(html, marker, content, missing) {
+  const open = `<!--scenario-test:${marker}-->`;
+  const close = `<!--/scenario-test:${marker}-->`;
   const start = html.indexOf(open);
   const end = html.indexOf(close, start);
-  if (start === -1 || end === -1) throw new Error(`The dashboard card ${id} has no place for a likely cause`);
+  if (start === -1 || end === -1) throw new Error(missing);
   return html.slice(0, start + open.length) + content + html.slice(end);
 }
 
-export function withCause(html, cause) {
+export function cardIndex(html, missing) {
   const index = html.match(/<script type="application\/json" id="scenario-test-cards">([\s\S]*?)<\/script>/);
-  if (!index) throw new Error('The dashboard has no card index; it was rendered before likely causes existed');
-  const card = JSON.parse(index[1]).find((item) => item.title === cause.test && (item.project || null) === (cause.project || null));
+  if (!index) throw new Error(missing);
+  return JSON.parse(index[1]);
+}
+
+export function withCause(html, cause) {
+  const card = cardIndex(html, 'The dashboard has no card index; it was rendered before likely causes existed').find((item) => item.title === cause.test && (item.project || null) === (cause.project || null));
   if (!card) throw new Error(`The dashboard has no card for ${cause.test}`);
-  return fill(fill(html, 'tab', card.id, causeTab(card.id, cause)), 'panel', card.id, causePanel(card.id, cause));
+  const missing = `The dashboard card ${card.id} has no place for a likely cause`;
+  return fill(fill(html, `cause-tab ${card.id}`, causeTab(card.id, cause), missing), `cause-panel ${card.id}`, causePanel(card.id, cause), missing);
 }

@@ -345,6 +345,25 @@ export function expectedAndReceived(error: string | undefined): { expected?: str
   return { expected: value('Expected'), received: value('Received') };
 }
 
+function seconds(ms: string): string {
+  const n = Number(ms);
+  return n < 1000 ? `${n} ms` : `${Number((n / 1000).toFixed(1))} s`;
+}
+
+export function plainFailure(error: string): string {
+  const { expected, received } = expectedAndReceived(error);
+  const timeout = /^\s*Timeout:\s*(\d+)ms/mi.exec(error)?.[1];
+  const within = timeout ? ` within ${seconds(timeout)}` : '';
+  if (/element\(s\) not found/i.test(error)) return `Nothing on the page matched the element this step looks for${within}.`;
+  if (expected !== undefined && received !== undefined) return `The app showed ${received}, the test expected ${expected}.`;
+  const action = /\b(?:locator|page)\.(\w+): Timeout (\d+)ms exceeded/.exec(error);
+  if (action) return `The ${action[1]} could not happen within ${seconds(action[2])}: the element was missing or not ready.`;
+  const testTimeout = /Test timeout of (\d+)ms exceeded/.exec(error);
+  if (testTimeout) return `The test ran out of time after ${seconds(testTimeout[1])}.`;
+  const first = error.split('\n').find((l) => l.trim())?.trim() ?? '';
+  return first.replace(/^\w*Error:\s*/, '') || 'The step failed.';
+}
+
 export function stepBugReport(card: Card, notReached: string[]): { subject: string; body: string } {
   const failing = firstFailingCheck(card);
   const req = card.requirement;
