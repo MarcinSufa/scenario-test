@@ -2,13 +2,13 @@
 
 `scripts/headless.mjs` runs the whole flow with no person: it reads the source, writes the spec, runs it red and records the outcome. Questions it would have asked become recorded assumptions or gaps. It starts a non-interactive Claude Code session that cannot commit, push or move the checkout, so any runner that can run Node, Playwright and the `claude` CLI can host it.
 
-- **GitHub Actions:** use the ready workflow in [From a ticket to a draft pull request](cloud-draft-pr.md) ([scenario-test-draft-pr.yml](examples/scenario-test-draft-pr.yml)). It runs on `workflow_dispatch` with a Jira key, a link or a sentence, or on an issue labelled `scenario-test`, and opens a draft pull request holding only the spec. It splits the read-only agent job from the job that writes, which is the setup to copy elsewhere too.
+- **GitHub Actions:** use the ready workflow in [From a ticket to a draft pull request](cloud-draft-pr.md) ([scenario-test-draft-pr.yml](examples/scenario-test-draft-pr.yml)). It runs on `workflow_dispatch` with a Jira key, a link or a sentence, or, once you uncomment its `issues` trigger, on an issue labelled `scenario-test`, and opens a draft pull request holding only the spec. It splits the read-only agent job from the job that writes, which is the setup to copy elsewhere too.
 - **GitLab CI, Azure Pipelines, Jenkins or your own runner:** follow the recipe below.
 
 ## What the runner needs
 
 1. **A committed profile** at `.scenario-test/profile.json` ([fields](../skills/scenario-test/profile.md)). A headless run cannot ask for one. Without a valid profile it exits 4 before it starts a paid session. The red environment must be reachable from the runner, or be started by your Playwright config.
-2. **Node.js** (the plugin's CI runs Node 24), the repository's dependencies (`npm ci`), Chromium for Playwright (`npx playwright install chromium --with-deps`) and the Claude Code CLI (`npm install --global @anthropic-ai/claude-code`).
+2. **Node.js** (the plugin's CI runs Node 24), the repository's dependencies (`npm ci`), Chromium for Playwright (`npx playwright install chromium --with-deps`) and the Claude Code CLI (`npm install --global @anthropic-ai/claude-code@2.1.346`, the version the example workflow pins).
 3. **The plugin**, checked out at a release tag outside the repository under test, for example `git clone --depth 1 --branch v0.3.0 https://github.com/MarcinSufa/scenario-test.git /tmp/scenario-test-plugin`. `v0.3.0` is the first release with `--summary-file`. While the plugin repository is private, clone it with a token that can only read it.
 4. **Secrets** as masked pipeline variables:
 
@@ -88,7 +88,7 @@ scenario-test:
   script:
     - npm ci
     - npx playwright install chromium --with-deps
-    - npm install --global @anthropic-ai/claude-code
+    - npm install --global @anthropic-ai/claude-code@2.1.346
     - git clone --depth 1 --branch "$SCENARIO_TEST_REF" https://github.com/MarcinSufa/scenario-test.git "$PLUGIN"
     # Read before the agent runs: the agent can rewrite the profile.
     - test_data_only=$(node -p "const e = Object.values(require('./.scenario-test/profile.json').environments || {}); e.length > 0 && e.every((x) => x.testDataOnly === true)")
