@@ -18,7 +18,7 @@ permissions: {}
 
 env:
   # The scenario-test release the agent runs; v0.3.0 is the first with headless.mjs --summary-file.
-  SCENARIO_TEST_REF: v0.3.0
+  SCENARIO_TEST_REF: v0.3.1
 
 jobs:
   # The ticket text is untrusted and steers an agent with a shell, so this job can only read the repository.
