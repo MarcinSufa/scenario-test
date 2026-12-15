@@ -19,6 +19,32 @@ permissions: {}
 env:
   # The scenario-test release the agent runs; v0.3.0 is the first with headless.mjs --summary-file.
   SCENARIO_TEST_REF: v0.3.1
+  # Both jobs load these with eval "$SPEC_CHECKS", so the spec path rules are written once.
+  SPEC_CHECKS: |
+    profile_test_dir() {
+      local dir
+      dir="$(jq -r .testDir .scenario-test/profile.json | tr -d '\r\n')"
+      dir="${dir#./}"
+      dir="${dir%/}/"
+      if [ "$dir" = ./ ] || [ "$dir" = / ]; then dir=; fi
+      printf '%s' "$dir"
+    }
+    # Prints why the spec path is refused, or nothing when it is a plain spec inside the test directory.
+    spec_refusal() {
+      local spec="$1" test_dir="$2" segment='[A-Za-z0-9_][A-Za-z0-9_.-]*' part= name parts
+      if ! [[ "$spec" =~ ^$segment(/$segment)*\.(spec|test)\.[cm]?[jt]sx?$ ]] || [[ "$spec" != "$test_dir"* ]]; then
+        echo "The spec path is not a plain path to a spec inside the test directory, so it was refused."
+        return
+      fi
+      IFS=/ read -ra parts <<< "$spec"
+      for name in "${parts[@]}"; do
+        part="${part:+$part/}$name"
+        if [ -L "$part" ]; then
+          echo "The spec path runs through a link in the checkout, so it was refused."
+          return
+        fi
+      done
+    }
 
 jobs:
   # The ticket text is untrusted and steers an agent with a shell, so this job can only read the repository.
@@ -58,13 +84,9 @@ jobs:
       - name: Read the profile before the agent runs
         id: profile
         run: |
-          profile=.scenario-test/profile.json
-          echo "test-data-only=$(jq -r '(.environments // {}) | length > 0 and all(.[]; .testDataOnly == true)' "$profile")" >> "$GITHUB_OUTPUT"
-          test_dir="$(jq -r .testDir "$profile" | tr -d '\r\n')"
-          test_dir="${test_dir#./}"
-          test_dir="${test_dir%/}/"
-          if [ "$test_dir" = ./ ] || [ "$test_dir" = / ]; then test_dir=; fi
-          echo "test-dir=$test_dir" >> "$GITHUB_OUTPUT"
+          eval "$SPEC_CHECKS"
+          echo "test-data-only=$(jq -r '(.environments // {}) | length > 0 and all(.[]; .testDataOnly == true)' .scenario-test/profile.json)" >> "$GITHUB_OUTPUT"
+          echo "test-dir=$(profile_test_dir)" >> "$GITHUB_OUTPUT"
 
       - name: Run the scenario
         env:
@@ -95,20 +117,14 @@ jobs:
           TEST_DATA_ONLY: ${{ steps.profile.outputs.test-data-only }}
           TEST_DIR: ${{ steps.profile.outputs.test-dir }}
         run: |
+          eval "$SPEC_CHECKS"
           summary="$RUNNER_TEMP/summary.json"
           scripts="$RUNNER_TEMP/scenario-test-plugin/scripts"
           mkdir -p "$RUNNER_TEMP/handoff"
           cp "$summary" "$RUNNER_TEMP/handoff/summary.json"
           spec="$(jq -r '.specFile // empty' "$summary")"
           # The same checks as in the draft-pr job, so the agent cannot hand over a file outside the test directory.
-          segment='[A-Za-z0-9_][A-Za-z0-9_.-]*'
-          if ! [[ "$spec" =~ ^$segment(/$segment)*\.(spec|test)\.[cm]?[jt]sx?$ ]] || [[ "$spec" != "$TEST_DIR"* ]]; then spec=; fi
-          part=
-          IFS=/ read -ra parts <<< "$spec"
-          for name in "${parts[@]}"; do
-            part="${part:+$part/}$name"
-            if [ -L "$part" ]; then spec=; break; fi
-          done
+          if [ -n "$(spec_refusal "$spec" "$TEST_DIR")" ]; then spec=; fi
           if [ -n "$spec" ] && [ -f "$spec" ] && [[ "$(realpath -- "$spec")" == "$(realpath -- "$PWD")"/* ]]; then
             cp -- "$spec" "$RUNNER_TEMP/handoff/spec"
             node "$scripts/evidence.mjs" export --spec "$spec" --out "$RUNNER_TEMP/evidence" || echo "::warning::The evidence was not exported"
@@ -207,24 +223,9 @@ jobs:
           spec="$(field .specFile)"
           if [ -z "$spec" ]; then no_pr "The run wrote no spec."; exit 0; fi
 
-          test_dir="$(jq -r .testDir .scenario-test/profile.json | tr -d '\r')"
-          test_dir="${test_dir#./}"
-          test_dir="${test_dir%/}/"
-          if [ "$test_dir" = ./ ] || [ "$test_dir" = / ]; then test_dir=; fi
-          segment='[A-Za-z0-9_][A-Za-z0-9_.-]*'
-          if ! [[ "$spec" =~ ^$segment(/$segment)*\.(spec|test)\.[cm]?[jt]sx?$ ]] || [[ "$spec" != "$test_dir"* ]]; then
-            no_pr "The spec path is not a plain path to a spec inside the test directory, so it was refused."
-            exit 1
-          fi
-          part=
-          IFS=/ read -ra parts <<< "$spec"
-          for name in "${parts[@]}"; do
-            part="${part:+$part/}$name"
-            if [ -L "$part" ]; then
-              no_pr "The spec path runs through a link in the checkout, so it was refused."
-              exit 1
-            fi
-          done
+          eval "$SPEC_CHECKS"
+          refusal="$(spec_refusal "$spec" "$(profile_test_dir)")"
+          if [ -n "$refusal" ]; then no_pr "$refusal"; exit 1; fi
           if [ ! -f "$RUNNER_TEMP/handoff/spec" ] || [ -L "$RUNNER_TEMP/handoff/spec" ]; then
             no_pr "The summary names a spec, but the agent job handed over no spec file."
             exit 1
@@ -241,6 +242,7 @@ jobs:
           slug="${slug#-}"
           slug="$(cut -c 1-60 <<< "$slug")"
           slug="${slug%-}"
+          slug="${slug:-run-$GITHUB_RUN_ID}"
           branch="scenario-test/$slug"
           if git ls-remote --exit-code --heads origin "refs/heads/$branch" > /dev/null; then branch="$branch-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"; fi
 
