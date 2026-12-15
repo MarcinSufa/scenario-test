@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Invoices</title>
+<style>
+  body { margin: 0; font: 15px/1.45 system-ui, sans-serif; color: #1c2024; background: #f6f7f9; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 18px 32px; background: #fff; border-bottom: 1px solid #e3e6ea; }
+  h1 { margin: 0; font-size: 22px; }
+  button { padding: 8px 16px; border: 0; border-radius: 8px; background: #2f5bd3; color: #fff; font: 600 14px system-ui, sans-serif; cursor: pointer; }
+  main { padding: 24px 32px; }
+  table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #e3e6ea; border-radius: 8px; }
+  th, td { padding: 7px 14px; text-align: left; border-bottom: 1px solid #eef0f3; }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: #5d6670; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<header><h1>Invoices</h1><button type="button" id="export">Export CSV</button></header>
+<main>
+  <table aria-label="Invoices">
+    <thead><tr><th>Number</th><th>Client</th><th>Due date</th><th>Amount</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+</main>
+<script src="export.js"></script>
+</body>
+</html>

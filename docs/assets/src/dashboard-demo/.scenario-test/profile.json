@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "testDir": "tests",
+  "specPath": "tests/{ref}-{summary}.spec.ts",
+  "probePath": "tests/scenario-test-probe.spec.ts",
+  "runCommand": "npx playwright test {spec} --project=chromium",
+  "configFiles": ["playwright.config.ts"],
+  "baseUrlVar": "DEMO_BASE_URL",
+  "environments": {
+    "local": { "baseUrl": "http://127.0.0.1:4317/", "startedByPlaywright": true, "testDataOnly": true, "requires": [] }
+  },
+  "redEnvironment": "local",
+  "greenEnvironment": "local",
+  "dashboard": { "brandName": "Acme QA", "logo": ".scenario-test/logo.svg", "themeCss": ".scenario-test/theme.css" }
+}
