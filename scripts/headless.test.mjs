@@ -18,6 +18,36 @@ test('a pasted Slack post is marked as one, so the skill records it as a Slack s
   assert.equal(promptFor({ slackText: '  The total is wrong\nafter adding a product  ' }), '/scenario-test:scenario-test Slack post: The total is wrong\nafter adding a product');
 });
 
+test('a Slack post file has known credentials and profile secret values masked before the session starts', async () => {
+  const prompt = promptFor({
+    slackText: 'Total is 10, password: hunter2secret\nReply: use xoxb-1234567890-abcdef123456',
+  });
+  assert.match(prompt, /^\/scenario-test:scenario-test Slack post: Total is 10, password: \[masked\]\nReply: use \[masked\]\n\nmasked: 2$/);
+  assert.doesNotMatch(prompt, /hunter2secret|xoxb-/);
+
+  const { runHeadless } = await import('./headless.mjs');
+  const { copyFixture } = await import('./__fixtures__/copy-fixture.mjs');
+  const { spawn } = await import('node:child_process');
+  const fx = copyFixture();
+  let seenPrompt = '';
+  try {
+    writeFileSync(join(fx.dir, 'post.txt'), 'Export fails for fixture-user-value with token=slacksecret123456789\n');
+    await runHeadless({
+      argv: ['--slack-file', 'post.txt'],
+      cwd: fx.dir,
+      env: fx.env,
+      spawnClaude(args) {
+        seenPrompt = args.at(-1);
+        return spawn(process.execPath, ['-e', 'process.stdout.write(JSON.stringify({type:"result",subtype:"success",result:"ok"}))'], { stdio: ['ignore', 'pipe', 'pipe'] });
+      },
+    });
+    assert.match(seenPrompt, /^\/scenario-test:scenario-test Slack post: Export fails for \[masked\] with token=\[masked\]\n\nmasked: 2$/);
+    assert.doesNotMatch(seenPrompt, /fixture-user-value|slacksecret123456789/);
+  } finally {
+    fx.cleanup();
+  }
+});
+
 test('a Slack link is refused, because nothing in a headless run can read the thread', () => {
   assert.throws(() => promptFor({ source: 'https://example.slack.com/archives/C01/p1700000000000100' }), /--slack-file/);
 });

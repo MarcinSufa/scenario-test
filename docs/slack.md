@@ -53,6 +53,6 @@ Reply: Same here, only the last one is missing.
 Reply: Expected: the CSV holds every invoice in the list.
 ```
 
-The bot's Slack token stays with the bot: the session that runs the scenario sees only the text in the file. `headless.mjs` does not mask a Slack file (it masks only a `--github-issue-file`), so the bot should leave out what the agent should not see, such as user IDs, e-mail addresses or pasted credentials.
+The bot's Slack token stays with the bot: the session that runs the scenario sees only the text in the file. Before the session starts, `headless.mjs` masks known credential patterns (such as passwords, `xoxb-` tokens, bearer headers and API keys) and the values of the variables the profile requires. The bot should still leave out personal data the agent does not need, such as user IDs or e-mail addresses.
 
 The run ends with an exit code and a summary file; [ci-pipelines.md](ci-pipelines.md#exit-codes) explains both. A bot can post the summary's `next` sentence and `verdict` back to the thread.
