@@ -762,20 +762,24 @@ function causeSlot(kind: 'tab' | 'panel', id: string): string {
 }
 
 function cardIndex(cards: Card[], testDataOnly = false): string {
-  const index = cards.map((c) => ({
-    id: c.id,
-    title: c.testTitle ?? c.title,
-    project: c.project || null,
-    steps: c.checkpoints.length
-      ? []
-      : c.checks.map((s) => ({
-          n: s.n,
-          title: s.title,
-          line: s.line ?? null,
-          passed: s.passed,
-          ...(s.error ? (testDataOnly ? { error: s.error } : { hasError: true }) : {}),
-        })),
-  }));
+  const index = cards.map((c) => {
+    const errorGroups = new Map<string, number>();
+    const errorGroup = (error: string) => errorGroups.get(error) ?? errorGroups.set(error, errorGroups.size + 1).size;
+    return {
+      id: c.id,
+      title: c.testTitle ?? c.title,
+      project: c.project || null,
+      steps: c.checkpoints.length
+        ? []
+        : c.checks.map((s) => ({
+            n: s.n,
+            title: s.title,
+            line: s.line ?? null,
+            passed: s.passed,
+            ...(s.error ? (testDataOnly ? { error: s.error } : { hasError: true, errorGroup: errorGroup(s.error) }) : {}),
+          })),
+    };
+  });
   return `<script type="application/json" id="scenario-test-cards">${JSON.stringify(index).replace(/</g, '\\u003c')}</script>`;
 }
 
@@ -1527,7 +1531,7 @@ const APP_SCRIPT = String.raw`
   function move(d){var v=visibleRows(),i=v.indexOf(current());var nx=v[Math.max(0,Math.min(v.length-1,i+d))]||v[0];if(nx){select($('a',nx).hash.slice(1));$('a',nx).focus()}}
   function nextFailed(){var f=$$('.row[data-outcome="failed"]').filter(function(r){return !r.hidden});if(!f.length)return;var i=f.indexOf(current());var nx=f[(i+1)%f.length];select($('a',nx).hash.slice(1));$('a',nx).focus()}
   function keepInBox(el){var b=el.closest('.scroll,.chapters');if(!b)return;var r=el.getBoundingClientRect(),q=b.getBoundingClientRect();if(r.top<q.top||r.bottom>q.bottom)b.scrollTop+=r.top-q.top-q.height/3}
-  function mmss(s){s=Math.max(0,Math.floor(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
+  function mmss(s){s=Math.max(0,Math.round(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
   function stepText(tr){var c=tr.cells[1],s=$('.cp__say',c);return (s||c.firstChild).textContent}
   function stepName(tr){return 'step '+tr.cells[0].textContent+', '+stepText(tr)}
   function nowPanel(art,rows,tr){

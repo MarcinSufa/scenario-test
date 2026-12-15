@@ -239,7 +239,8 @@ export async function withDashboardLock(dashboardFile, operation, { waitMs = 500
     try {
       return await withSpecLock(dirname(dashboardFile), dashboardFile, operation);
     } catch (error) {
-      if (!error?.message?.startsWith('Evidence is locked by pid ') || Date.now() >= deadline) throw error;
+      if (!error?.message?.startsWith('Evidence is locked by pid ')) throw error;
+      if (Date.now() >= deadline) throw new Error(error.message.replace('Evidence is locked', 'The dashboard is locked'));
       await new Promise((done) => setTimeout(done, stepMs));
     }
   }

@@ -165,9 +165,11 @@ test('shared failure', { annotation: [{ type: 'requirement', description: 'R1' }
   assert.equal(card.test, 'shared failure');
   assert.equal(Object.hasOwn(card.steps[0], 'error'), false);
   assert.equal(Object.hasOwn(card.steps[0], 'hasError'), false);
+  assert.equal(Object.hasOwn(card.steps[0], 'errorGroup'), false);
   assert.doesNotMatch(listed.stdout, /Received:|Expected:/);
 
   const page = readFileSync(sharedDashboard, 'utf8');
+  assert.match(page, /"hasError":true,"errorGroup":1/);
   assert.match(page, /The app showed &quot;10&quot;, the test expected &quot;5&quot;\./);
 
   const written = cli('describe.mjs', ['write', '--dashboard', sharedDashboard], JSON.stringify({ test: 'shared failure', steps: { 1: 'Check the total' } }));
@@ -279,4 +281,19 @@ test('failure details toggle uses separate hidden/visible labels and select sync
   assert.match(page, /<span class="cp-err__less">Hide details<\/span><span class="cp-err__more">Show details<\/span>/);
   assert.match(page, /\.cp-err__less,\.cp-err\[open\] \.cp-err__more\{display:none\}/);
   assert.match(page, /nowPanel\(art,timed,timed\[0\]\)/);
+  assert.match(page, /function mmss\(s\)\{s=Math\.max\(0,Math\.round\(s\)\)/);
+});
+
+test('without testDataOnly a single failure sentence is refused for distinct errors and shared by one repeated error', () => {
+  const page = (groups) => dashboardHtml([{
+    id: 't1',
+    title: 'hidden errors',
+    project: null,
+    steps: groups.map((errorGroup, i) => ({ n: i + 1, title: `step ${i + 1}`, line: i + 1, passed: false, hasError: true, errorGroup })),
+  }]);
+  assert.throws(() => validateNotes({ test: 'hidden errors', failure: 'One sentence.' }, page([1, 2])), /several failed steps \(1, 2\)/);
+  const shared = withNotes(page([1, 1]), validateNotes({ test: 'hidden errors', failure: 'One sentence.' }, page([1, 1])));
+  assert.equal(shared.match(/One sentence\./g).length, 2);
+  const old = page([undefined, undefined]);
+  assert.throws(() => validateNotes({ test: 'hidden errors', failure: 'One sentence.' }, old), /several failed steps/);
 });
