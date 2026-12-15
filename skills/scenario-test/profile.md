@@ -62,7 +62,7 @@ The Jira site is only a hint. For fetching Jira, configure `JIRA_BASE_URL`, `JIR
 
 ## The dashboard
 
-The dashboard starts in the system's light or dark mode and has a **Dark mode** button; `?theme=dark` or `?theme=light` in the address forces one. A team can add its name, logo and colours:
+The dashboard starts in the system's light or dark mode and has a sun or moon button, named **Dark mode**, that switches it; `?theme=dark` or `?theme=light` in the address forces one. A team can add its name, logo and colours:
 
 ```json
 "dashboard": { "brandName": "Acme QA", "logo": ".scenario-test/logo.svg", "themeCss": ".scenario-test/theme.css" }

@@ -524,7 +524,7 @@ test('the dashboard has a light and a dark palette, and every screen colour is o
   assert.doesNotMatch(rules, /#[0-9a-f]{3,8}\b|rgba?\(/i);
 });
 
-test('the Dark mode button switches the page, ?theme forces a mode, and html.js survives both', async () => {
+test('the Dark mode button is a sun or moon icon that switches the page, ?theme forces a mode, and html.js survives both', async () => {
   const { chromium } = await import('@playwright/test');
   const r = await runPlaywright({ cwd: fx.dir, profile, environment: 'local', spec: 'tests/demo-2-clean.spec.ts', outDir, label: 'modes', env: fx.env });
   const url = pathToFileURL(r.dashboardFile).href;
@@ -533,10 +533,13 @@ test('the Dark mode button switches the page, ?theme forces a mode, and html.js 
     const page = await browser.newPage({ colorScheme: 'light' });
     const look = () => page.evaluate(() => [document.documentElement.classList.contains('js'), document.documentElement.classList.contains('dark'), getComputedStyle(document.body).backgroundColor]);
     const button = page.getByRole('button', { name: 'Dark mode' });
+    const shown = async () => [await button.innerText(), await button.locator('svg.mode-toggle__sun').isVisible(), await button.locator('svg.mode-toggle__moon').isVisible()];
     await page.goto(url);
     assert.deepEqual(await look(), [true, false, 'rgb(255, 255, 255)']);
+    assert.deepEqual(await shown(), ['', true, false]);
     await button.click({ timeout: 2000 });
     assert.deepEqual(await look(), [true, true, 'rgb(22, 23, 26)']);
+    assert.deepEqual(await shown(), ['', false, true]);
     assert.equal(await button.getAttribute('aria-pressed'), 'true');
     await page.reload();
     assert.equal((await look())[1], true, 'the choice is remembered');

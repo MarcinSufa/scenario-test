@@ -185,7 +185,7 @@ function strip(input: PageInput, groups: Map<Group, Card[]>): string {
     ${builds.length ? `<span>Build <span class="mono">${esc(builds.join(', '))}</span></span>` : ''}
     ${bugs.length ? `<span>Injected bug <span class="mono">${esc(bugs.join(', '))}</span></span>` : ''}
   </p>
-  <button type="button" class="mode-toggle" aria-pressed="false">Dark mode</button>
+  <button type="button" class="mode-toggle" aria-pressed="false" aria-label="Dark mode" title="Dark mode"><svg class="mode-toggle__sun" aria-hidden="true"><use href="#i-sun"/></svg><svg class="mode-toggle__moon" aria-hidden="true"><use href="#i-moon"/></svg></button>
 </header>`;
 }
 
@@ -1040,7 +1040,9 @@ button{font:inherit;color:inherit}
 .count[aria-pressed="true"]{border:2px solid var(--sel);padding:0 9px;background:var(--sel-bg);color:var(--sel-ink)}
 .strip__meta{margin:0;margin-left:auto;display:flex;gap:6px 14px;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .strip__meta b{color:var(--ink);font-weight:600}
-.mode-toggle{flex:none;height:30px;padding:0 10px;border:1px solid var(--ctl);border-radius:var(--radius);background:var(--bg);cursor:pointer;white-space:nowrap}
+.mode-toggle{flex:none;display:grid;place-items:center;width:30px;height:30px;padding:0;border:1px solid var(--ctl);border-radius:var(--radius);background:var(--bg);color:var(--ink-2);cursor:pointer}
+.mode-toggle svg{width:18px;height:18px}
+.mode-toggle[aria-pressed="true"] .mode-toggle__sun,.mode-toggle:not([aria-pressed="true"]) .mode-toggle__moon{display:none}
 .mode-toggle:hover{background:var(--pane)}
 .mode-toggle[aria-pressed="true"]{background:var(--sel-bg);border-color:var(--sel);color:var(--sel-ink)}
 html:not(.js) .mode-toggle{display:none}
@@ -1450,6 +1452,8 @@ const SPRITE = String.raw`
   <symbol id="i-passed" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8.5" fill="currentColor"/><path d="M6 10.3l2.7 2.7 5.3-5.6" fill="none" style="stroke:var(--on-mark)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-flaky" viewBox="0 0 20 20"><rect x="1.5" y="1.5" width="17" height="17" rx="3.5" fill="currentColor"/><path d="M14 8.2A4.3 4.3 0 0 0 6.2 7.6M6 11.8a4.3 4.3 0 0 0 7.8.6" fill="none" style="stroke:var(--on-mark)" stroke-width="1.7" stroke-linecap="round"/><path d="M5.6 5.2v2.8h2.8M14.4 14.8V12h-2.8" fill="none" style="stroke:var(--on-mark)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-skip" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" style="fill:var(--bg)" stroke="currentColor" stroke-width="1.8" stroke-dasharray="3 2.3"/><path d="M6.5 10h7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 20 20"><circle cx="10" cy="10" r="3.6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M10 1.8v2M10 16.2v2M1.8 10h2M16.2 10h2M4.2 4.2l1.4 1.4M14.4 14.4l1.4 1.4M4.2 15.8l1.4-1.4M14.4 5.6l1.4-1.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 20 20"><path d="M16.5 12.4A7 7 0 0 1 7.6 3.5a7 7 0 1 0 8.9 8.9z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
   <symbol id="i-chev" viewBox="0 0 12 12"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-neq" viewBox="0 0 20 20"><path d="M4 7.5h12M4 12.5h12M13 3.5L7 16.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
   <symbol id="i-noexp" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12.4 7.4c-.4-.9-1.3-1.4-2.4-1.4-1.4 0-2.4.8-2.4 1.9 0 2.6 5 1.4 5 4.2 0 1.1-1.1 1.9-2.6 1.9-1.2 0-2.2-.6-2.6-1.5M10 4.6v1.4M10 14v1.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M4.2 15.8L15.8 4.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
