@@ -17,8 +17,8 @@ on:
 permissions: {}
 
 env:
-  # Set to the first scenario-test release that has headless.mjs --summary-file (v0.2.1 does not).
-  SCENARIO_TEST_REF: set-a-release-tag-or-commit
+  # The scenario-test release the agent runs; v0.3.0 is the first with headless.mjs --summary-file.
+  SCENARIO_TEST_REF: v0.3.0
 
 jobs:
   # The ticket text is untrusted and steers an agent with a shell, so this job can only read the repository.
@@ -200,6 +200,15 @@ jobs:
             no_pr "The spec path is not a plain path to a spec inside the test directory, so it was refused."
             exit 1
           fi
+          part=
+          IFS=/ read -ra parts <<< "$spec"
+          for name in "${parts[@]}"; do
+            part="${part:+$part/}$name"
+            if [ -L "$part" ]; then
+              no_pr "The spec path runs through a link in the checkout, so it was refused."
+              exit 1
+            fi
+          done
           if [ ! -f "$RUNNER_TEMP/handoff/spec" ] || [ -L "$RUNNER_TEMP/handoff/spec" ]; then
             no_pr "The summary names a spec, but the agent job handed over no spec file."
             exit 1
