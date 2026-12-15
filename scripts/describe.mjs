@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { withDashboardLock } from './lib/context.mjs';
 import { listSteps, validateNotes, withNotes } from './lib/notes.mjs';
 
 const USAGE = 'Usage: node scripts/describe.mjs list --dashboard <index.html>\n       node scripts/describe.mjs write --dashboard <index.html> < notes.json';
@@ -15,16 +16,20 @@ function dashboardFile(argv) {
 export async function main(argv = process.argv.slice(2)) {
   try {
     const file = dashboardFile(argv);
-    const html = readFileSync(file, 'utf8');
     if (argv[0] === 'list') {
-      process.stdout.write(`${JSON.stringify(listSteps(html), null, 2)}\n`);
+      process.stdout.write(`${JSON.stringify(listSteps(readFileSync(file, 'utf8')), null, 2)}\n`);
       return;
     }
     const chunks = [];
     for await (const chunk of process.stdin) chunks.push(chunk);
-    const notes = validateNotes(JSON.parse(Buffer.concat(chunks).toString('utf8')), html);
-    writeFileSync(file, withNotes(html, notes), 'utf8');
-    process.stdout.write(`${JSON.stringify({ dashboard: file, tests: notes.length, steps: notes.reduce((sum, n) => sum + n.steps.length, 0), failures: notes.filter((n) => n.failure).length })}\n`);
+    const input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const notes = await withDashboardLock(file, () => {
+      const html = readFileSync(file, 'utf8');
+      const valid = validateNotes(input, html);
+      writeFileSync(file, withNotes(html, valid), 'utf8');
+      return valid;
+    });
+    process.stdout.write(`${JSON.stringify({ dashboard: file, tests: notes.length, steps: notes.reduce((sum, n) => sum + n.steps.length, 0), failures: notes.reduce((sum, n) => sum + n.failures.length, 0) })}\n`);
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

@@ -233,6 +233,18 @@ export function withSpecLock(dir, specPath, operation) {
   });
 }
 
+export async function withDashboardLock(dashboardFile, operation, { waitMs = 5000, stepMs = 25 } = {}) {
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    try {
+      return await withSpecLock(dirname(dashboardFile), dashboardFile, operation);
+    } catch (error) {
+      if (!error?.message?.startsWith('Evidence is locked by pid ') || Date.now() >= deadline) throw error;
+      await new Promise((done) => setTimeout(done, stepMs));
+    }
+  }
+}
+
 function processIsAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }

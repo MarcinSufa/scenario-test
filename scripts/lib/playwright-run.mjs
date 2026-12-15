@@ -113,6 +113,7 @@ export async function runPlaywright({ cwd, profile, environment, spec, outDir, l
     SCENARIO_TEST_DASHBOARD_DIR: dashboardDir,
     SCENARIO_TEST_DASHBOARD_BRAND: JSON.stringify(resolveBrand(cwd, profile.dashboard)),
     SCENARIO_TEST_MASK_VALUES: JSON.stringify(Object.values(requiredSecrets(cwd, profile, env)).filter(Boolean)),
+    SCENARIO_TEST_TEST_DATA_ONLY: selectedEnvironment.testDataOnly ? '1' : '0',
   };
   if (profile.baseUrlVar) childEnv[profile.baseUrlVar] = selectedEnvironment.baseUrl;
   const jiraNames = new Set(JIRA_ENV_NAMES.map((name) => name.toUpperCase()));
