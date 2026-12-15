@@ -6,7 +6,7 @@ const NO_INDEX = 'The dashboard has no step list; it was rendered before step no
 export function listSteps(html) {
   return cardIndex(html, NO_INDEX).map(({ id, title, project, steps }) => {
     if (!steps) throw new Error(NO_INDEX);
-    return { id, test: title, project, steps: steps.map(({ hasError: _hasError, ...step }) => step) };
+    return { id, test: title, project, steps: steps.map(({ hasError: _hasError, errorGroup: _errorGroup, ...step }) => step) };
   });
 }
 
@@ -48,7 +48,7 @@ function parseFailures(card, raw) {
   if (!failedSteps.length) throw new Error(`${card.title} has no failed step to explain`);
   if (typeof raw === 'string') {
     const sentence = oneLine(raw, 'failure', 300);
-    const distinctErrors = new Set(failedSteps.map((s) => s.error).filter(Boolean));
+    const distinctErrors = new Set(failedSteps.map((s) => s.error ?? (s.errorGroup === undefined ? `step ${s.n}` : `group ${s.errorGroup}`)));
     if (failedSteps.length > 1 && distinctErrors.size > 1) {
       throw new Error(`${card.title} has several failed steps (${failedSteps.map((s) => s.n).join(', ')}); pass failure as a map of step number to sentence`);
     }

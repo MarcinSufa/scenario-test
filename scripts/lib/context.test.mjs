@@ -15,6 +15,7 @@ import {
   slugOfUrl,
   specNameOf,
   validateProfile,
+  withDashboardLock,
   withSpecLock,
 } from './context.mjs';
 import * as contextExports from './context.mjs';
@@ -291,4 +292,15 @@ test('runCommand may not choose a config, and a -c of another tool is left alone
     'dotenv -c -- npx playwright test {spec}',
     'npx playwright test {spec} --project=my-chrome',
   ]) assert.deepEqual(problemsOf(runCommand), [], runCommand);
+});
+
+test('a dashboard lock that stays taken names the dashboard, not the evidence', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'scenario-test-dashboard-lock-'));
+  try {
+    const dashboard = join(dir, 'index.html');
+    writeFileSync(join(dir, '.lock'), JSON.stringify({ pid: process.pid, startedAt: '2026-01-01T00:00:00.000Z', specPath: dashboard }));
+    await assert.rejects(withDashboardLock(dashboard, () => {}, { waitMs: 50 }), (error) => error.message.startsWith('The dashboard is locked by pid ') && !/Evidence/.test(error.message));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
