@@ -80,7 +80,7 @@ scenario-test:
   rules:
     - if: $CI_PIPELINE_SOURCE == "web" && $SCENARIO_SOURCE
   variables:
-    SCENARIO_TEST_REF: v0.3.0
+    SCENARIO_TEST_REF: v0.3.1
     PLUGIN: /tmp/scenario-test-plugin
   timeout: 1h
   allow_failure:
