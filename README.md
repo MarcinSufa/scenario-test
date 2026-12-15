@@ -147,7 +147,7 @@ A ticket run is **red-first** when every requirement is proved red or already ho
 
 ## The dashboard
 
-Each run writes a dashboard with one card per test: the requirement, its outcome, the steps with timings, the video, failure screenshots and the test code. A proved red test also gets a **Likely cause** tab, labelled as a hypothesis, and a **Fix with a coding agent** tab with a ready prompt for your coding agent. After `verify --fix`, the card says whether the fix changed the files the likely cause named.
+Each run writes a dashboard with one card per test: the requirement, its outcome, the steps with timings, the video, failure screenshots and the test code. After the run, the agent gives each step a short note in plain words and each failure one sentence on what happened; a click on a step shows its Playwright code, and a click on the sentence shows the full error. A proved red test also gets a **Likely cause** tab, labelled as a hypothesis, and a **Fix with a coding agent** tab with a ready prompt for your coding agent. After `verify --fix`, the card says whether the fix changed the files the likely cause named.
 
 The page has a light and a dark mode. To show your team's name, logo and colours, add `dashboard` to the profile with `brandName`, `logo` and `themeCss`, a CSS file that overrides variables such as `--link`, `--sel`, `--pane` and `--radius`, and the fonts in `--sans` and `--mono`. Font files from the repository are embedded in the page. [profile.md](skills/scenario-test/profile.md#the-dashboard) lists them all.
 
