@@ -12,7 +12,7 @@ const USAGE = 'Usage: node scripts/headless.mjs <Jira key or link | scenario sen
 const EVIDENCE_STAGES = ['red', 'confirm', 'verify'];
 const DENIED = ['commit', 'push', 'checkout', 'switch', 'reset', 'stash', 'restore', 'clean'].map((command) => `Bash(git ${command}:*)`);
 
-function githubIssueText(dump, issueNumber) {
+function githubIssueText(dump, issueNumber, secrets = {}) {
   let issue;
   try { issue = JSON.parse(dump); } catch {}
   if (!issue || typeof issue !== 'object') issue = { body: dump };
@@ -21,16 +21,17 @@ function githubIssueText(dump, issueNumber) {
   const comments = (Array.isArray(issue.comments) ? issue.comments : []).slice(-5).map((comment) => `${comment.author?.login ?? 'unknown'}: ${comment.body}`);
   const text = [issue.title, issue.body, ...(comments.length ? ['Comments (last five):', ...comments] : [])].map((part) => (part ?? '').trim()).filter(Boolean).join('\n\n');
   if (!text) throw new Error('The GitHub issue file is empty');
-  const { text: safe, masked } = maskCredentials(text);
+  const { text: safe, masked } = maskCredentials(text, secrets);
   return `GitHub issue GH-${number}: ${safe}\n\nmasked: ${masked}`;
 }
 
-export function promptFor({ source, slackText, githubIssue, issueNumber }) {
-  if (githubIssue !== undefined) return `/scenario-test:scenario-test ${githubIssueText(githubIssue, issueNumber)}`;
+export function promptFor({ source, slackText, githubIssue, issueNumber, secrets = {} }) {
+  if (githubIssue !== undefined) return `/scenario-test:scenario-test ${githubIssueText(githubIssue, issueNumber, secrets)}`;
   if (slackText !== undefined) {
     const post = slackText.trim();
     if (!post) throw new Error('The Slack post file is empty');
-    return `/scenario-test:scenario-test Slack post: ${post}`;
+    const { text: safe, masked } = maskCredentials(post, secrets);
+    return `/scenario-test:scenario-test Slack post: ${safe}${masked ? `\n\nmasked: ${masked}` : ''}`;
   }
   const value = (source ?? '').trim();
   if (!value) throw new Error(USAGE);
@@ -164,7 +165,7 @@ function summaryOf({ cwd, env, profile, session, run: { dir, brief, evidence }, 
 
 export async function runHeadless({ argv, cwd = process.cwd(), env = process.env, spawnClaude = startClaude }) {
   const { summaryFile, ...source } = parse(argv, cwd);
-  const prompt = promptFor(source);
+  promptFor(source);
   let result = null;
   try {
     const logDir = resolve(cwd, homeDir(env), 'headless');
@@ -184,6 +185,7 @@ export async function runHeadless({ argv, cwd = process.cwd(), env = process.env
       result = outcomeOf({ stages: [{ stage: 'profile', result: { problem: profileProblem } }] });
     } else {
       try {
+        const prompt = promptFor({ ...source, secrets: requiredSecrets(cwd, profile, env) });
         session = await runSession({ prompt, cwd, env, runDir, spawnClaude });
         run = readRun(runDir, cwd, env);
         result = outcomeOf({ ...run, sessionOk: session.subtype === 'success' });
