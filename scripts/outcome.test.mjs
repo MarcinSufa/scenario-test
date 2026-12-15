@@ -128,3 +128,18 @@ test('outcomeOf returns a complete confirmation command for each open derived re
   assert.equal(Object.hasOwn(result.openConfirmations[0], 'message'), false);
   assert.deepEqual(outcomeOf({ stages: [] }).openConfirmations, []);
 });
+
+test('a green verify that decides the run completes it, even when a gap left the evidence partial', async () => {
+  const { outcomeOf, exitCodeOf } = await import('./lib/outcome.mjs');
+  const evidence = { verdict: 'partial', specFile: 'tests/cart.spec.ts', red: { tests: [{ outcome: 'gap' }] } };
+  const stages = (result) => [{ stage: 'red', result: { problem: null } }, { stage: 'verify', result: { result, problem: null } }];
+  for (const result of ['green', 'green-with-gaps', 'green-on-changed-test-code']) {
+    const outcome = outcomeOf({ evidence, stages: stages(result) });
+    assert.deepEqual([outcome.status, outcome.stage, exitCodeOf(outcome.status)], ['complete', 'verify', 0], result);
+    assert.match(outcome.next, /verified spec/);
+  }
+  const asked = outcomeOf({ evidence, brief: { requirements: [], questions: ['Include tax?'] }, stages: stages('green') });
+  assert.equal(asked.status, 'needs-person');
+  const redAgain = outcomeOf({ evidence, stages: [...stages('green'), { stage: 'red', result: { problem: null } }] });
+  assert.equal(redAgain.status, 'needs-person');
+});

@@ -67,3 +67,19 @@ test('a committed tree gives empty provenance lists', async (t) => {
   const output = JSON.parse(red.stdout);
   assert.deepEqual([output.modifiedSetup, output.uncommittedTestFiles, output.simulated], [[], [], []]);
 });
+
+test('a spec named with backslashes runs as the same spec and is not listed as other uncommitted test code', async (t) => {
+  const fx = copyFixture();
+  t.after(() => fx.cleanup());
+  const spec = 'tests/demo-2-clean.spec.ts';
+  const profile = JSON.parse(readFileSync(join(fx.dir, '.scenario-test', 'profile.json'), 'utf8'));
+  writeFileSync(join(fx.dir, spec), `${readFileSync(join(fx.dir, spec), 'utf8')}\n// edited\n`);
+  const dir = evidenceDir(fx.dir, 'demo-2-clean', fx.env);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'requirements.json'), JSON.stringify({ reference: 'DEMO-2', kind: 'bug', specFile: spec, requirements: [{ id: 'R1', text: 'total', actual: '10' }, { id: 'R2', text: 'empty cart' }, { id: 'R3', text: 'receipt' }] }));
+  await probe({ cwd: fx.dir, profile, environment: 'local', env: fx.env });
+  const red = spawnSync(process.execPath, [runScript, '--spec', spec.replaceAll('/', '\\')], { cwd: fx.dir, env: fx.env, encoding: 'utf8' });
+  assert.equal(red.status, 0, red.stdout);
+  assert.deepEqual(JSON.parse(red.stdout.trim().split(/\r?\n/).at(-1)).uncommittedTestFiles, []);
+  assert.equal(JSON.parse(readFileSync(join(dir, 'evidence.json'), 'utf8')).specFile, spec);
+});

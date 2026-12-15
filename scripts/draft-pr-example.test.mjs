@@ -211,6 +211,8 @@ test('an existing branch is never overwritten, and a hostile reference stays a p
   const hostile = openPr({ ...proved, reference: '../$(touch x); --delete\nmain' });
   assert.deepEqual(hostile.branches(), ['scenario-test/touch-x-delete']);
   assert.deepEqual(openPr({ ...proved, reference: null }).branches(), ['scenario-test/PROJ-1-total']);
+  const long = `_${'b'.repeat(59)}_x`;
+  assert.deepEqual(openPr({ ...proved, reference: '--', specFile: `tests/${long}.spec.ts` }).branches(), [`scenario-test/${'b'.repeat(59)}`]);
 });
 
 test('a spec that is already there opens nothing, and a refused pull request fails the job with the reason', { skip }, () => {
@@ -240,14 +242,17 @@ process.exit(3);`);
   for (const name of ['evidence.mjs', 'single-file.mjs']) write(join(scripts, name), `import { writeFileSync } from 'node:fs'; writeFileSync(process.argv[process.argv.indexOf('--out') + 1], 'x');`);
   write(join(box.repo, proved.specFile), '// new spec\n');
   write(join(box.repo, '..', 'outside.spec.ts'), 'secret\n');
+  write(join(box.repo, '.env.e2e'), 'E2E_USER_PASSWORD=secret\n');
+  write(join(box.repo, 'other', 'a.spec.ts'), 'secret\n');
+  symlinkSync(join(box.repo, 'other'), join(box.repo, 'tests', 'linked'), 'junction');
   if (profile) write(join(box.repo, '.scenario-test', 'profile.json'), JSON.stringify(profile));
   const output = join(box.temp, 'github-output');
   write(output, '');
   const read = box.run(bodyOf(agentJob, 'Read the profile before the agent runs'), { GITHUB_OUTPUT: output });
   assert.equal(read.status, 0, read.stderr);
-  const testDataOnly = readFileSync(output, 'utf8').match(/^test-data-only=(.*)$/m)?.[1] ?? '';
+  const outputOf = (key) => readFileSync(output, 'utf8').match(new RegExp(`^${key}=(.*)$`, 'm'))?.[1] ?? '';
   for (const name of ['Run the scenario', 'Collect the results']) {
-    const result = box.run(bodyOf(agentJob, name), { GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_EVENT_PATH: join(box.temp, 'event.json'), TEST_DATA_ONLY: testDataOnly, ...env });
+    const result = box.run(bodyOf(agentJob, name), { GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_EVENT_PATH: join(box.temp, 'event.json'), TEST_DATA_ONLY: outputOf('test-data-only'), TEST_DIR: outputOf('test-dir'), ...env });
     assert.equal(result.status, 0, result.stderr);
   }
   return { ...box, argv: JSON.parse(readFileSync(join(box.repo, '..', 'argv.json'), 'utf8')), made: (name) => existsSync(join(box.temp, name)) };
@@ -281,6 +286,18 @@ test('the agent job hands over no file whose path leaves the checkout', { skip }
     }
   } finally {
     rmSync(outside, { force: true });
+  }
+});
+
+test('the agent job hands over no repository file outside the test directory or behind a link', { skip }, () => {
+  for (const specFile of ['.env.e2e', 'package.json', '.scenario-test/profile.json', 'other/a.spec.ts', 'tests/linked/a.spec.ts', 'tests/../.env.e2e']) {
+    const run = agentRun({ ...proved, specFile });
+    assert.equal(run.made('handoff/spec'), false, specFile);
+    assert.equal(run.made('evidence'), false, specFile);
+  }
+  for (const testDir of ['.', './']) {
+    const run = agentRun(proved, {}, {}, { ...testDataProfile, testDir });
+    assert.equal(run.made('handoff/spec'), true, testDir);
   }
 });
 

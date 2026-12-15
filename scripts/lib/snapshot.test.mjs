@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { appTree, changedFiles, diffOf, takeSnapshot } from './snapshot.mjs';
+import { appTree, changedFiles, diffOf, restoreRedTree, takeSnapshot } from './snapshot.mjs';
 
 function cleanGitEnv(extra = {}) {
   const env = { ...process.env };
@@ -246,4 +246,34 @@ test('the app tree reflects untracked files, deletions, and committed changes wh
   assert.equal(appTree({ cwd, profile: profile() }), committedChange);
   rmSync(join(cwd, 'src', 'committed.ts'));
   assert.equal(appTree({ cwd, profile: profile() }), before);
+});
+
+test('the app tree of a profile in a subfolder sees app edits anywhere in the repository and leaves out only its own test code', (t) => {
+  const root = repository(t);
+  const cwd = join(root, 'web');
+  mkdirSync(join(cwd, 'e2e'), { recursive: true });
+  mkdirSync(join(root, 'api'), { recursive: true });
+  writeFileSync(join(cwd, 'e2e', 'cart.spec.ts'), 'test("cart", () => {});\n');
+  writeFileSync(join(cwd, 'playwright.config.ts'), 'export default {};\n');
+  writeFileSync(join(root, 'api', 'server.ts'), 'export const port = 1;\n');
+  git(root, ['add', '.']);
+  git(root, ['commit', '-qm', 'monorepo']);
+  const sub = profile({ pageObjects: [], helpers: [] });
+  const before = appTree({ cwd, profile: sub });
+  writeFileSync(join(cwd, 'e2e', 'cart.spec.ts'), 'test("changed", () => {});\n');
+  writeFileSync(join(cwd, 'e2e', 'new.spec.ts'), 'test("new", () => {});\n');
+  mkdirSync(join(cwd, '.scenario-test'), { recursive: true });
+  writeFileSync(join(cwd, '.scenario-test', 'evidence.json'), '{}\n');
+  assert.equal(appTree({ cwd, profile: sub }), before);
+  writeFileSync(join(root, 'api', 'server.ts'), 'export const port = 2;\n');
+  const apiEdited = appTree({ cwd, profile: sub });
+  assert.notEqual(apiEdited, before);
+  writeFileSync(join(root, 'e2e', 'old.spec.ts'), 'test("root test code is app code here", () => {});\n');
+  assert.notEqual(appTree({ cwd, profile: sub }), apiEdited);
+});
+
+test('a red tree is not rebuilt when its spec is no longer on disk', (t) => {
+  const cwd = repository(t);
+  const red = { snapshot: '0'.repeat(40), commit: git(cwd, ['rev-parse', 'HEAD']) };
+  assert.equal(restoreRedTree({ cwd, profile: profile(), specFile: 'e2e/missing.spec.ts', red }), false);
 });

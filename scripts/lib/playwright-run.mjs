@@ -70,10 +70,16 @@ function generatedConfigSource(configPath, skipSetup) {
 const { projects = [], ...rest } = base;
 const helpers = new Set(projects.flatMap((p) => [...(p.dependencies ?? []), ...(p.teardown ? [p.teardown] : [])]));
 const skipped = new Map(projects.filter((p) => ${JSON.stringify(skipSetup)}.includes(p.name)).map((p) => [p.name, p.dependencies ?? []]));
-const withoutSkipped = (names) => [...new Set(names.flatMap((name) => (skipped.has(name) ? withoutSkipped(skipped.get(name)) : [name])))];
+const withoutSkipped = (names, seen = new Set()) => [...new Set(names.flatMap((name) => {
+  if (!skipped.has(name)) return [name];
+  if (seen.has(name)) return [];
+  seen.add(name);
+  return withoutSkipped(skipped.get(name), seen);
+}))];
+const withVideo = (p) => (helpers.has(p.name) ? p : { ...p, use: { ...p.use, video: 'on' } });
 
 ${commonJs ? 'module.exports =' : 'export default'} projects.length
-  ? { ...rest, projects: projects.map((p) => (helpers.has(p.name) ? p : { ...p, dependencies: withoutSkipped(p.dependencies ?? []), use: { ...p.use, video: 'on' } })) }
+  ? { ...rest, projects: projects.map((p) => withVideo({ ...p, dependencies: withoutSkipped(p.dependencies ?? []) })) }
   : { ...rest, use: { ...rest.use, video: 'on' } };
 `;
 }

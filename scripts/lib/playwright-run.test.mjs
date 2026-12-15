@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -380,7 +381,7 @@ test('skipSetup recursively replaces a dependency with its own prerequisites and
   }
 });
 
-test('a setup project that still runs keeps its dependency even when that dependency is skipped', async () => {
+test('a setup project that still runs loses its skipped dependency too', async () => {
   const optionalFx = copyFixture();
   try {
     writeFileSync(join(optionalFx.dir, 'playwright.config.ts'), `import { defineConfig } from '@playwright/test';\nexport default defineConfig({ testDir: './tests', projects: [
@@ -394,12 +395,34 @@ test('a setup project that still runs keeps its dependency even when that depend
     writeFileSync(join(optionalFx.dir, 'tests', 'optional-main.spec.ts'), `import { test } from '@playwright/test';\ntest('main', async () => {});\n`);
     const outDir = join(optionalFx.dir, 'optional-artifacts');
     mkdirSync(outDir, { recursive: true });
-    const result = await runPlaywright({ cwd: optionalFx.dir, profile: setupProfile, environment: 'local', spec: 'tests/optional-main.spec.ts', outDir, label: 'optional-retained-dependency', skipSetup: ['seed'], env: optionalFx.env });
+    const result = await runPlaywright({ cwd: optionalFx.dir, profile: setupProfile, environment: 'local', spec: 'tests/optional-main.spec.ts', outDir, label: 'optional-transitive-dependency', skipSetup: ['seed'], env: optionalFx.env });
     assert.equal(result.problem, null);
     const projects = allTests(JSON.parse(readFileSync(result.reportFile, 'utf8'))).flatMap((spec) => spec.tests.filter((item) => item.results.length).map((item) => item.projectName));
-    assert.ok(projects.includes('seed'));
-    assert.ok(projects.includes('setup'));
-    assert.ok(projects.includes('middle'));
+    assert.deepEqual([...new Set(projects)].sort(), ['main', 'middle', 'setup']);
+  } finally {
+    optionalFx.cleanup();
+  }
+});
+
+test('skipped setup projects that depend on each other do not loop', async () => {
+  const optionalFx = copyFixture();
+  try {
+    writeFileSync(join(optionalFx.dir, 'playwright.config.ts'), `import { defineConfig } from '@playwright/test';\nexport default defineConfig({ testDir: './tests', projects: [
+  { name: 'setup', testMatch: /login\\.setup\\.ts/ },
+  { name: 'seed', testMatch: /seed\\.setup\\.ts/, dependencies: ['catalog'] },
+  { name: 'catalog', testMatch: /catalog\\.setup\\.ts/, dependencies: ['seed', 'setup'] },
+  { name: 'main', testMatch: /optional-main\\.spec\\.ts/, dependencies: ['seed'] },
+] });\n`);
+    const setupProfile = { ...JSON.parse(readFileSync(join(optionalFx.dir, '.scenario-test', 'profile.json'), 'utf8')), configFiles: ['playwright.config.ts'] };
+    for (const [file, name] of [['login.setup.ts', 'setup'], ['seed.setup.ts', 'seed'], ['catalog.setup.ts', 'catalog']]) writeFileSync(join(optionalFx.dir, 'tests', file), `import { test } from '@playwright/test';\ntest('${name}', async () => {});\n`);
+    writeFileSync(join(optionalFx.dir, 'tests', 'optional-main.spec.ts'), `import { test } from '@playwright/test';\ntest('main', async () => {});\n`);
+    const outDir = join(optionalFx.dir, 'optional-artifacts');
+    mkdirSync(outDir, { recursive: true });
+    const result = await runPlaywright({ cwd: optionalFx.dir, profile: setupProfile, environment: 'local', spec: 'tests/optional-main.spec.ts', outDir, label: 'optional-cycle', skipSetup: ['seed', 'catalog'], env: optionalFx.env });
+    assert.equal(result.problem, null, readFileSync(result.logFile, 'utf8'));
+    assert.equal(result.exitCode, 0);
+    const projects = allTests(JSON.parse(readFileSync(result.reportFile, 'utf8'))).flatMap((spec) => spec.tests.filter((item) => item.results.length).map((item) => item.projectName));
+    assert.deepEqual([...new Set(projects)].sort(), ['main', 'setup']);
   } finally {
     optionalFx.cleanup();
   }
@@ -656,6 +679,26 @@ test('a logo that links to another kind of file is not read', (t) => {
   }
   assert.equal(resolveBrand(fx.dir, { logo: '.scenario-test/env.svg' }).logo, undefined);
   assert.match(warn.mock.calls[0].arguments[0], /links to a file that is not \.svg/);
+});
+
+test('checking the brand files reads only the theme text, not the logo or the font bytes', (t) => {
+  mkdirSync(join(fx.dir, '.scenario-test', 'read-check'), { recursive: true });
+  writeFileSync(join(fx.dir, '.scenario-test', 'read-check', 'logo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe]));
+  writeFileSync(join(fx.dir, '.scenario-test', 'read-check', 'team.woff2'), 'font bytes');
+  writeFileSync(join(fx.dir, '.scenario-test', 'read-check', 'theme.css'), '@font-face{font-family:Team;src:url(team.woff2)}\n');
+  const warn = t.mock.method(console, 'warn', () => {});
+  const read = t.mock.method(fs, 'readFileSync');
+  syncBuiltinESMExports();
+  let brand;
+  try {
+    brand = resolveBrand(fx.dir, { logo: '.scenario-test/read-check/logo.png', themeCss: '.scenario-test/read-check/theme.css' });
+  } finally {
+    read.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual([brand.logo, brand.themeCss].map((file) => file?.endsWith(join('read-check', 'logo.png')) || file?.endsWith(join('read-check', 'theme.css'))), [true, true]);
+  assert.deepEqual(read.mock.calls.map((call) => String(call.arguments[0]).split(/[\\/]/).at(-1)), ['theme.css']);
+  assert.equal(warn.mock.callCount(), 0);
 });
 
 test('a theme brings its own fonts from the repository, and the single file keeps them', async (t) => {

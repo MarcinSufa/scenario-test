@@ -284,6 +284,7 @@ test('runCommand may not choose a config, and a -c of another tool is left alone
     'npx playwright test -ce2e/playwright.config.ts {spec}',
     'npm run e2e -- -c e2e/playwright.config.ts {spec}',
     'dotenv -c -- npx playwright test -c e2e/playwright.config.ts {spec}',
+    'npx playwright test --config e2e/playwright.config.ts -- {spec}',
   ]) assert.match(problemsOf(runCommand).join('; '), /runCommand must not set --config or -c.*configFiles/, runCommand);
   for (const runCommand of [
     'npm run e2e -- {spec}',

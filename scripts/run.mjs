@@ -19,7 +19,7 @@ function argsOf(argv) {
   let replaceRed = false;
   let overBudget = false;
   for (let index = 0; index < argv.length; index += 1) {
-    if (argv[index] === '--spec' && argv[index + 1]) spec = argv[++index];
+    if (argv[index] === '--spec' && argv[index + 1]) spec = argv[++index].replaceAll('\\', '/');
     else if (argv[index] === '--env' && argv[index + 1]) environment = argv[++index];
     else if (argv[index] === '--replace-red') replaceRed = true;
     else if (argv[index] === '--over-budget') overBudget = true;
@@ -80,7 +80,7 @@ async function runUnlocked({ cwd = process.cwd(), spec, environment, replaceRed 
   } catch (error) {
     return inconclusive(error.message);
   }
-  if (brief.specFile && brief.specFile !== spec.replaceAll('\\', '/')) return inconclusive(`Requirements belong to ${brief.specFile}, not ${spec}`);
+  if (brief.specFile && brief.specFile !== spec) return inconclusive(`Requirements belong to ${brief.specFile}, not ${spec}`);
   const previous = readEvidence(dir);
   const probe = readLastProbe(cwd, selectedName, env);
   if (!probe) return inconclusive(`No recorded probe for environment ${selectedName}`);
@@ -205,7 +205,7 @@ export async function main(argv = process.argv.slice(2)) {
     const parsed = argsOf(argv);
     const result = await run(parsed);
     process.stdout.write(`${JSON.stringify(result)}\n`);
-    recordStage('red', { ...result, specFile: parsed.spec.replaceAll('\\', '/') });
+    recordStage('red', { ...result, specFile: parsed.spec });
     if (result.problem) process.exitCode = 1;
   } catch (error) {
     process.stdout.write(`${JSON.stringify(inconclusive(error.message))}\n`);

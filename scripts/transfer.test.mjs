@@ -263,9 +263,13 @@ test('portable evidence preserves derived assertions and import refuses malforme
   assert.deepEqual(copiedFact.assertion, { line: 12, text: "expect(total).toBe('10');" });
   assert.deepEqual(copiedFact.derivedActual, { value: '10', reasoning: 'The fixture establishes this total.' });
 
-  for (const [field, malformed] of [
-    ['assertion', { line: '12', text: 'expect(total).toBe(10);' }],
-    ['derivedActual', { value: 10, reasoning: 'The fixture establishes this total.' }],
+  for (const [field, breakEvidence] of [
+    ['assertion', (red) => { red.tests[0].assertion = { line: '12', text: 'expect(total).toBe(10);' }; }],
+    ['derivedActual', (red) => { red.tests[0].derivedActual = { value: 10, reasoning: 'The fixture establishes this total.' }; }],
+    ['simulated', (red) => { red.tests[0].simulated = 'patched the shipping response'; }],
+    ['simulated-item', (red) => { red.tests[0].simulated = [{ description: 'patched' }]; }],
+    ['skippedSetup', (red) => { red.skippedSetup = 'seed'; }],
+    ['skippedSetup-item', (red) => { red.skippedSetup = [1]; }],
   ]) {
     const folder = join(transferRoot(), `bad-${field}`);
     mkdirSync(folder);
@@ -275,12 +279,12 @@ test('portable evidence preserves derived assertions and import refuses malforme
       writeFileSync(destination, readFileSync(file));
     }
     const badEvidence = JSON.parse(readFileSync(join(folder, 'evidence.json'), 'utf8'));
-    badEvidence.red.tests[0][field] = malformed;
+    breakEvidence(badEvidence.red);
     writeFileSync(join(folder, 'evidence.json'), JSON.stringify(badEvidence));
     const target = cloneTarget(source);
     const rejected = importFolder(target, folder);
-    assert.equal(rejected.status, 1);
-    assert.ok(jsonOutput(rejected).problem);
+    assert.equal(rejected.status, 1, field);
+    assert.match(jsonOutput(rejected).problem, /malformed/, field);
     assert.equal(existsSync(join(target.home, 'evidence')), false);
   }
 });

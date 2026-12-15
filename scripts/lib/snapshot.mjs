@@ -54,19 +54,22 @@ export function appTree({ cwd, profile }) {
   const env = { GIT_INDEX_FILE: indexPath };
 
   try {
-    const realIndex = resolve(cwd, git(cwd, ['rev-parse', '--git-path', 'index']).trim());
+    const top = git(cwd, ['rev-parse', '--show-toplevel']).trim();
+    const prefix = git(cwd, ['rev-parse', '--show-prefix']).trim();
+    const realIndex = resolve(top, git(top, ['rev-parse', '--git-path', 'index']).trim());
     if (existsSync(realIndex)) {
       copyFileSync(realIndex, indexPath);
       // A newer index time would make git trust the size and time of a file edited right after the index was written.
       const written = Math.floor(statSync(realIndex).mtimeMs / 1000);
       utimesSync(indexPath, written, written);
     }
-    const modified = git(cwd, ['ls-files', '-m', '-z', '--', ':/'], { env });
-    const untracked = git(cwd, ['ls-files', '-o', '--exclude-standard', '-z', '--', ':/'], { env });
-    git(cwd, ['update-index', '--add', '--remove', '--info-only', '-z', '--stdin'], { env, input: `${modified}${untracked}` });
-    const testCode = git(cwd, ['ls-files', '-c', '-z', '--', ...testCodePaths(profile), '.scenario-test'], { env });
-    git(cwd, ['update-index', '--force-remove', '-z', '--stdin'], { env, input: testCode });
-    return git(cwd, ['write-tree', '--missing-ok'], { env }).trim();
+    const modified = git(top, ['ls-files', '-m', '-z'], { env });
+    const untracked = git(top, ['ls-files', '-o', '--exclude-standard', '-z'], { env });
+    git(top, ['update-index', '--add', '--remove', '--info-only', '-z', '--stdin'], { env, input: `${modified}${untracked}` });
+    const ownTestCode = [...testCodePaths(profile), '.scenario-test'].map((path) => posix.join(prefix, path));
+    const testCode = git(top, ['ls-files', '-c', '-z', '--', ...ownTestCode], { env });
+    git(top, ['update-index', '--force-remove', '-z', '--stdin'], { env, input: testCode });
+    return git(top, ['write-tree', '--missing-ok'], { env }).trim();
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -135,6 +138,7 @@ export function restoreRedTree({ cwd, profile, specFile, red }) {
     git(cwd, ['update-index', '-z', '--index-info'], { env: rebuilt, input: testCode });
     if (matches()) return true;
     // The spec is usually still uncommitted during its red run.
+    if (!existsSync(resolve(cwd, specFile))) return false;
     git(cwd, ['update-index', '--add', '--', specFile], { env: rebuilt });
     return matches();
   } finally {

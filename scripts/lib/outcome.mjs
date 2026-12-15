@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 const DECIDING = ['profile', 'preflight', 'probe', 'red', 'verify'];
 const COMPLETE = ['red-first', 'defect-found', 'holds'];
+const GREEN = ['green', 'green-with-gaps', 'green-on-changed-test-code'];
 const EXIT_CODES = { complete: 0, error: 1, 'needs-person': 3, blocked: 4 };
 
 export function recordStage(stage, result, env = process.env) {
@@ -70,6 +71,7 @@ export function outcomeOf({ stages, brief = null, evidence = null, sessionOk = t
   const deciding = last(...DECIDING);
   const suspect = red?.result.tests?.find((item) => item.outcome === 'environment-suspect');
   const verifyNeedsPerson = ['failed', 'needs-acceptance'].includes(verify?.result.result);
+  const verifiedGreen = deciding?.stage === 'verify' && GREEN.includes(deciding.result.result);
   const verdict = evidence?.verdict ?? null;
   const questions = brief?.questions ?? [];
 
@@ -79,6 +81,9 @@ export function outcomeOf({ stages, brief = null, evidence = null, sessionOk = t
     if (stopped(deciding) || suspect) {
       status = 'blocked';
       decidedBy = stopped(deciding) ? deciding : red;
+    } else if (verifiedGreen && !questions.length) {
+      status = 'complete';
+      decidedBy = verify;
     } else if (evidence?.red && !COMPLETE.includes(verdict) || budgetSpent(red) || questions.length || verifyNeedsPerson) {
       status = 'needs-person';
       if (verifyNeedsPerson) decidedBy = verify;

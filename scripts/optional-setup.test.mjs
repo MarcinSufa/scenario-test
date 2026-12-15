@@ -9,9 +9,10 @@ import { evidenceDir, specNameOf } from './lib/context.mjs';
 import { run } from './run.mjs';
 import { verify } from './verify.mjs';
 
-function prepareOptionalSetup(fx, { spec = 'scenario-test-probe.spec.ts', mainDependencies = ['seed'], loginFails = false } = {}) {
+function prepareOptionalSetup(fx, { spec = 'scenario-test-probe.spec.ts', mainDependencies = ['seed'], loginFails = false, prepare = false } = {}) {
   mkdirSync(join(fx.dir, 'tests'), { recursive: true });
-  const config = `import { defineConfig } from '@playwright/test';\nexport default defineConfig({ testDir: './tests', reporter: 'list', use: { baseURL: process.env.FIXTURE_BASE_URL }, projects: [\n  { name: 'setup', testMatch: /login\\.setup\\.ts/ },\n  { name: 'seed', testMatch: /seed\\.setup\\.ts/, dependencies: ['setup'] },\n  { name: 'main', testMatch: /(scenario-test-probe\\.spec\\.ts|${spec.replaceAll('.', '\\.')})$/, dependencies: ${JSON.stringify(mainDependencies)} },\n] });\n`;
+  const prepareProject = prepare ? `\n  { name: 'prepare', testMatch: /prepare\\.setup\\.ts/, dependencies: ['seed'] },` : '';
+  const config = `import { defineConfig } from '@playwright/test';\nexport default defineConfig({ testDir: './tests', reporter: 'list', use: { baseURL: process.env.FIXTURE_BASE_URL }, projects: [\n  { name: 'setup', testMatch: /login\\.setup\\.ts/ },\n  { name: 'seed', testMatch: /seed\\.setup\\.ts/, dependencies: ['setup'] },${prepareProject}\n  { name: 'main', testMatch: /(scenario-test-probe\\.spec\\.ts|${spec.replaceAll('.', '\\.')})$/, dependencies: ${JSON.stringify(mainDependencies)} },\n] });\n`;
   writeFileSync(join(fx.dir, 'playwright.config.ts'), config);
   const profilePath = join(fx.dir, '.scenario-test', 'profile.json');
   const profile = {
@@ -24,6 +25,7 @@ function prepareOptionalSetup(fx, { spec = 'scenario-test-probe.spec.ts', mainDe
   const loginExpectation = loginFails ? "expect('login failed').toBe('login passed');" : '';
   writeFileSync(join(fx.dir, 'tests', 'login.setup.ts'), `import { test, expect } from '@playwright/test';\nimport { appendFileSync } from 'node:fs';\ntest('login setup', async () => { appendFileSync(process.env.OPTIONAL_SETUP_MARKERS, 'login\\n'); ${loginExpectation} });\n`);
   writeFileSync(join(fx.dir, 'tests', 'seed.setup.ts'), `import { test, expect } from '@playwright/test';\nimport { appendFileSync } from 'node:fs';\ntest('optional seed fails if run', async () => { appendFileSync(process.env.OPTIONAL_SETUP_MARKERS, 'seed\\n'); expect('seed ran').toBe('seed skipped'); });\n`);
+  if (prepare) writeFileSync(join(fx.dir, 'tests', 'prepare.setup.ts'), `import { test } from '@playwright/test';\nimport { appendFileSync } from 'node:fs';\ntest('prepare setup', async () => { appendFileSync(process.env.OPTIONAL_SETUP_MARKERS, 'prepare\\n'); });\n`);
   return { profile, profilePath, markerFile, env: { ...fx.env, OPTIONAL_SETUP_MARKERS: markerFile } };
 }
 
@@ -57,6 +59,18 @@ test('probe skips the failing optional seed and the Playwright setup marker prov
 
     assert.equal(result.ok, true, result.failure || result.kind || 'probe failed');
     assert.equal(readFileSync(setup.markerFile, 'utf8'), 'login\n');
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('an optional seed reached only through another setup project is skipped too', async () => {
+  const fx = copyFixture();
+  try {
+    const setup = prepareOptionalSetup(fx, { mainDependencies: ['prepare'], prepare: true });
+    const result = await probe({ cwd: fx.dir, profile: setup.profile, environment: 'local', env: setup.env });
+    assert.equal(result.ok, true, result.failure || result.kind || 'probe failed');
+    assert.deepEqual(readFileSync(setup.markerFile, 'utf8').trim().split(/\r?\n/), ['login', 'prepare']);
   } finally {
     fx.cleanup();
   }
