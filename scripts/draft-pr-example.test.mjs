@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const workflow = readFileSync(fileURLToPath(new URL('../docs/examples/scenario-test-draft-pr.yml', import.meta.url)), 'utf8');
 const [agentJob, draftJob] = workflow.split(/^ {2}draft-pr:$/m);
+const specChecks = workflow.match(/^ {2}SPEC_CHECKS: \|\n((?: {4}.*\n|\n)+)/m)?.[1].replace(/^ {4}/gm, '') ?? '';
 const roots = [];
 after(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })));
 
@@ -54,7 +55,7 @@ function runner() {
   const read = (path) => existsSync(path) ? readFileSync(path, 'utf8') : '';
   const env = {
     ...process.env, PATH: `${join(root, 'bin')}${delimiter}${process.env.PATH}`, RUNNER_TEMP: temp, GITHUB_STEP_SUMMARY: join(root, 'step-summary.md'),
-    GITHUB_RUN_ID: '77', GITHUB_RUN_ATTEMPT: '1', GH_CALL: join(root, 'gh-call'), GH_BODY: join(root, 'gh-body'),
+    SPEC_CHECKS: specChecks, GITHUB_RUN_ID: '77', GITHUB_RUN_ATTEMPT: '1', GH_CALL: join(root, 'gh-call'), GH_BODY: join(root, 'gh-body'),
     BASE: 'main', RUN_URL: 'https://github.example/runs/77', DASHBOARD_URL: 'https://github.example/runs/77/artifacts/5',
   };
   return {
@@ -93,6 +94,13 @@ test('the example keeps untrusted values out of shell text and write rights out 
   assert.doesNotMatch(agentJob, /: write|GH_TOKEN|GITHUB_TOKEN/);
   assert.equal(agentJob.match(/actions\/checkout@/g).length, agentJob.match(/persist-credentials: false/g).length);
   assert.doesNotMatch(draftJob, /\b(?:npm|npx|node) /);
+});
+
+test('the spec path rules are written once and both jobs load them', () => {
+  assert.equal(workflow.match(/segment='/g).length, 1);
+  for (const [job, step] of [[agentJob, 'Read the profile before the agent runs'], [agentJob, 'Collect the results'], [draftJob, 'Open the draft pull request']]) {
+    assert.match(bodyOf(job, step), /^eval "\$SPEC_CHECKS"$/m, step);
+  }
 });
 
 test('a proved red becomes a branch with only the spec and a draft pull request', { skip }, () => {
@@ -213,6 +221,7 @@ test('an existing branch is never overwritten, and a hostile reference stays a p
   assert.deepEqual(openPr({ ...proved, reference: null }).branches(), ['scenario-test/PROJ-1-total']);
   const long = `_${'b'.repeat(59)}_x`;
   assert.deepEqual(openPr({ ...proved, reference: '--', specFile: `tests/${long}.spec.ts` }).branches(), [`scenario-test/${'b'.repeat(59)}`]);
+  assert.deepEqual(openPr({ ...proved, reference: '--', specFile: 'tests/_.spec.ts' }).branches(), ['scenario-test/run-77']);
 });
 
 test('a spec that is already there opens nothing, and a refused pull request fails the job with the reason', { skip }, () => {
