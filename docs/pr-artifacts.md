@@ -23,7 +23,7 @@ node "<plugin root>/scripts/pr-artifact.mjs" <dashboard folder> --repo <owner/na
 
 ## Publish from GitHub Actions
 
-Keep the token that writes to the pull request out of the job that runs the agent: the agent has a shell and can change any file a later step runs. Let the agent job upload the dashboard folder as a workflow artifact, and publish it from a second job:
+Keep the token that writes to the pull request out of the job that runs the agent: the agent has a shell and can change any file a later step runs. Let the agent job upload the dashboard folder as a workflow artifact, and publish it from a second job. That job needs `contents: write` as well as `pull-requests: write`: with `contents: read` GitHub refuses the video and screenshot uploads with 404.:
 
 ```yaml
   publish-report:
@@ -32,7 +32,7 @@ Keep the token that writes to the pull request out of the job that runs the agen
     runs-on: ubuntu-latest
     permissions:
       pull-requests: write
-      contents: read
+      contents: write
     steps:
       - uses: actions/checkout@v7
         with:
