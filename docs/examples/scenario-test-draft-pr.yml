@@ -74,8 +74,6 @@ jobs:
           repository: MarcinSufa/scenario-test
           ref: ${{ env.SCENARIO_TEST_REF }}
           path: scenario-test-plugin
-          # A read-only token for the plugin repository, needed while that repository is private.
-          token: ${{ secrets.SCENARIO_TEST_TOKEN || github.token }}
           persist-credentials: false
       - name: Move the plugin out of the checkout
         run: mv scenario-test-plugin "$RUNNER_TEMP/scenario-test-plugin"

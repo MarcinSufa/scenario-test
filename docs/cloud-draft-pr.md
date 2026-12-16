@@ -15,7 +15,7 @@ An inconclusive run, a blocked or crashed one, or one without a spec opens nothi
 2. Copy the workflow to `.github/workflows/` on the default branch, at the root of a repository that has `package-lock.json`.
 3. `SCENARIO_TEST_REF` names the plugin release the agent runs, `v0.3.0` or later. Raise it when you want a newer release.
 4. Give Claude a way to sign in: either the secret `ANTHROPIC_API_KEY`, or a subscription token. For the token, run `claude setup-token` on your machine, save the result as the secret `CLAUDE_CODE_OAUTH_TOKEN`, and swap the two lines in the workflow. Keep only one of them, because the key wins when both are set.
-5. For Jira add `JIRA_BASE_URL`, `JIRA_EMAIL` and `JIRA_API_TOKEN`. Add the variables your profile lists in `requires`. While the plugin repository is private, add `SCENARIO_TEST_TOKEN`, a token that can only read it.
+5. For Jira add `JIRA_BASE_URL`, `JIRA_EMAIL` and `JIRA_API_TOKEN`. Add the variables your profile lists in `requires`.
 6. Turn on **Settings > Actions > General > Allow GitHub Actions to create and approve pull requests**. Without it the branch is pushed, but the pull request is refused and the job fails with that reason.
 
 Start it from the Actions tab with a Jira key, a link or a sentence. Each run is a Claude session: with an API key it is billed, with a subscription token it counts against the limits of the person who made the token. `totalCostUsd` in `summary.json` is the cost at API prices in both cases.

@@ -145,6 +145,8 @@ Each run writes a dashboard with one card per test: the requirement, its outcome
   </picture>
 </p>
 
+On GitHub, `pr-artifact.mjs` publishes the dashboard and a Markdown report on the pull request's **Artifacts** tab, where reviewers watch the video without downloading anything: see [The report on a pull request](docs/pr-artifacts.md).
+
 The page has a light and a dark mode, and can carry your team's name, logo, colours and fonts: see [Branding the dashboard](docs/branding.md).
 
 ## Privacy
