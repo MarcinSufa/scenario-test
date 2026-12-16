@@ -147,3 +147,34 @@ test('a dev server started from this checkout passes preflight', async () => {
     rmSync(join(fx.dir, 'node_modules'), { recursive: true, force: true });
   }
 });
+
+test('a missing workDir stops preflight and an existing subfolder passes', async () => {
+  writeFileSync(gitignore(), '.env.fixture\n', 'utf8');
+  const missing = await preflight({ cwd: fx.dir, profile: setProfile({ workDir: 'ui/web-e2e' }), environment: 'local', env: fx.env });
+  assert.equal(missing.ok, false);
+  assert.equal(missing.workDirProblem, 'workDir ui/web-e2e is not a directory');
+  mkdirSync(join(fx.dir, 'ui', 'web-e2e'), { recursive: true });
+  try {
+    const present = await preflight({ cwd: fx.dir, profile: setProfile({ workDir: 'ui/web-e2e' }), environment: 'local', env: fx.env });
+    assert.equal(present.workDirProblem, null);
+    assert.equal(present.ok, true);
+  } finally {
+    rmSync(join(fx.dir, 'ui'), { recursive: true, force: true });
+  }
+});
+
+test('a dev server started from the workDir subfolder passes preflight', async () => {
+  writeFileSync(gitignore(), '.env.fixture\nnode_modules/\n', 'utf8');
+  const sub = join(fx.dir, 'ui', 'web-e2e');
+  mkdirSync(sub, { recursive: true });
+  const server = await serveFrom(sub);
+  try {
+    const profile = setProfile({ workDir: 'ui/web-e2e', environments: { local: { ...baseProfile.environments.local, baseUrl: `http://127.0.0.1:${server.port}/`, startedByPlaywright: true } } });
+    const result = await preflight({ cwd: fx.dir, profile, environment: 'local', env: fx.env });
+    assert.equal(result.foreignServer, null);
+    assert.equal(result.ok, true);
+  } finally {
+    server.stop();
+    rmSync(join(fx.dir, 'ui'), { recursive: true, force: true });
+  }
+});

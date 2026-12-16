@@ -11,6 +11,7 @@ A profile is reviewed configuration written by `/scenario-test init`. Inspect th
 | `specPath` | Output path template with placeholders established by the repository, such as `{ref}`, `{module}`, and `{summary}`. |
 | `probePath` | Temporary probe spec path. |
 | `runCommand` | Repository's Playwright command, containing `{spec}`. With `npm run <script>`, put `--` before `{spec}` (`npm run e2e -- {spec}`), or npm keeps the flags the plugin adds. Never set `--config` or `-c` here: name the config in `configFiles`. |
+| `workDir` | Optional relative subfolder inside the repository from which `runCommand` runs, for repositories whose Playwright package and `playwright.config.*` live in a subdirectory such as `web-e2e` or `ui/web-e2e`. All other profile paths stay relative to the repository root. |
 | `configFiles` | Playwright configuration files: `.ts`, `.mts`, `.js`, `.mjs` or `.cjs`. The first one is used for every run. |
 | `environments` | Map of names to `baseUrl`, `testDataOnly`, `requires`, and optional `startedByPlaywright`. |
 | `redEnvironment` | Environment used to record the pre-fix run. Defaults to the same local checkout. |

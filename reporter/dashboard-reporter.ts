@@ -79,9 +79,12 @@ export default class DashboardReporter implements Reporter {
   }
 
   // Setup, seed and teardown tests only get a card when they fail, since then they explain why the real tests did not run.
+  // A helper project that scenario-test records (it runs the target spec and nothing depends on it running) keeps its cards.
   private isQuietHelper(test: TestCase): boolean {
+    const project = test.parent.project();
+    if (project?.metadata?.scenarioTestRecorded === true) return false;
     const status = this.results.get(test.id)?.status;
-    return this.helperProjects.has(test.parent.project()?.name ?? '') && (status === 'passed' || status === 'skipped');
+    return this.helperProjects.has(project?.name ?? '') && (status === 'passed' || status === 'skipped');
   }
 
   private baseCard(test: TestCase, result: TestResult, n: number): Card {

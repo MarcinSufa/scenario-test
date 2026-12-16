@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { causesMissing } from './lib/cause.mjs';
 import { classifyReport, confirmationStep, splitUncommitted, stoppedBySetup, summarise } from './lib/classify.mjs';
 import { assertEvidenceSpec, readEvidence, readRequirements, writeEvidence, expectedStepChanges } from './lib/evidence.mjs';
-import { evidenceDir, environmentOf, loadProfile, requiredSecrets, skippedSetup, specNameOf, withSpecLock } from './lib/context.mjs';
+import { evidenceDir, environmentOf, loadProfile, playwrightCwd, requiredSecrets, skippedSetup, specNameOf, withSpecLock } from './lib/context.mjs';
 import { recordStage } from './lib/outcome.mjs';
 import { commitOf, nextRunDate, playwrightProblem, runPlaywright } from './lib/playwright-run.mjs';
 import { appTree, takeSnapshot, uncommittedFiles, updateSnapshotRef } from './lib/snapshot.mjs';
@@ -69,7 +69,7 @@ async function runUnlocked({ cwd = process.cwd(), spec, environment, replaceRed 
   if (earlierRuns >= RUN_BUDGET && !overBudget) {
     return inconclusive(`Repair budget spent: ${earlierRuns} runs of this spec (the first run and two repair runs); stop and report, or rerun with --over-budget if the person asks for another run`);
   }
-  const serverProblem = await foreignServerProblem(cwd, selectedEnvironment.baseUrl);
+  const serverProblem = await foreignServerProblem(playwrightCwd(cwd, profile), selectedEnvironment.baseUrl);
   if (serverProblem) return inconclusive(serverProblem);
   try { assertEvidenceSpec(dir, spec); } catch (error) { return inconclusive(error.message); }
   let brief;
