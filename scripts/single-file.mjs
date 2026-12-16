@@ -5,6 +5,17 @@ import { pathToFileURL } from 'node:url';
 const TYPES = { '.webm': 'video/webm', '.mp4': 'video/mp4', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.zip': 'application/zip' };
 const REFERENCE = /\b(src|href|data-src)="(media\/[^"]+)"/g;
 
+export function mediaType(file) {
+  return TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream';
+}
+
+export function mediaFile(dashboardDir, ref) {
+  const dir = resolve(dashboardDir);
+  const file = resolve(dir, ref);
+  if (!file.startsWith(join(dir, 'media') + sep)) throw new Error(`${ref} points outside the dashboard media folder`);
+  return file;
+}
+
 // Runs before the page's own script, so the dashboard only ever sees blob: URLs. A file:// page cannot
 // open a blob: link as a page, so links to an embedded file download it under its own name.
 const RESTORE = `<script>(function(){
@@ -31,16 +42,14 @@ const BOOT = `<img hidden alt="" src="data:," onerror="if(!window.scenarioTestSc
 
 export function singleFile(dashboardDir) {
   const dir = resolve(dashboardDir);
-  const mediaDir = join(dir, 'media') + sep;
   const html = readFileSync(join(dir, 'index.html'), 'utf8');
   const files = {};
   const missing = [];
   let lastReference = -1;
   const page = html.replace(REFERENCE, (match, attr, ref, offset) => {
-    const file = resolve(dir, ref);
-    if (!file.startsWith(mediaDir)) throw new Error(`${ref} points outside the dashboard media folder`);
+    const file = mediaFile(dir, ref);
     if (!existsSync(file)) missing.push(ref);
-    else files[ref] ??= { type: TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream', data: readFileSync(file).toString('base64') };
+    else files[ref] ??= { type: mediaType(file), data: readFileSync(file).toString('base64') };
     lastReference = offset;
     return `data-embedded-${attr}="${ref}"`;
   });

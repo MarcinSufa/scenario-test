@@ -96,6 +96,7 @@ It starts a non-interactive session that cannot commit, push or move the checkou
 | [Connecting Jira](docs/jira.md) | API token or credentials file for `fetch-jira.mjs`, `--check`, masking, the Atlassian tool and paste routes |
 | [Connecting Slack](docs/slack.md) | Message links with a Slack tool, `Slack post:` pastes, `--slack-file` for bots |
 | [From a ticket to a draft pull request](docs/cloud-draft-pr.md) | A ready GitHub Actions workflow that opens a draft pull request with the spec |
+| [The report on a pull request](docs/pr-artifacts.md) | `pr-artifact.mjs`: the report and the dashboard on a pull request's Artifacts tab, from your machine or GitHub Actions |
 | [Running in CI pipelines](docs/ci-pipelines.md) | `headless.mjs` in GitLab CI and other runners, exit codes, packing the dashboard, moving evidence |
 | [Branding the dashboard](docs/branding.md) | Team name, logo, a starter theme, all CSS variables, fonts and the security rules |
 
@@ -115,7 +116,7 @@ It starts a non-interactive session that cannot commit, push or move the checkou
 5. **Explain.** For each requirement proved red, the agent traces the failing step into the app code and records a likely cause: the files and lines to read first, what supports it, its confidence and one check that would confirm or refute it.
 6. **You fix the bug.** In your code, with your commit.
 7. **Run after the fix.** `verify.mjs` runs the same tests in the green environment. If the test code changed since the red run, it shows the diff and asks before accepting it. With `--fix <commit>` it also reports whether the fix touched the files each likely cause named.
-8. **Show.** Every run writes a dashboard; `single-file.mjs` packs it into one HTML file you can attach to a ticket.
+8. **Show.** Every run writes a dashboard; `single-file.mjs` packs it into one HTML file you can attach to a ticket. `pr-artifact.mjs` puts it on a pull request's Artifacts tab, with the video playing in place ([how](docs/pr-artifacts.md)).
 
 The evidence (requirements, red run, confirmations, green run) records a hash of every `expected:` step and the commit it ran on, so a test whose assertions changed after the red run cannot quietly inherit its proof.
 

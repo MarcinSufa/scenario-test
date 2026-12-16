@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import path, { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { copyFixture } from '../__fixtures__/copy-fixture.mjs';
+import { markdownReport } from '../pr-artifact.mjs';
 import { singleFile } from '../single-file.mjs';
 import { resolveBrand } from './branding.mjs';
 import { playwrightProblem, targetProjectsToRecord, runPlaywright, specFilterPattern } from './playwright-run.mjs';
@@ -190,6 +191,17 @@ test('a failing ordinary test gets the same card as a cart test: steps, video ch
   assert.match(article, /class="scn-data"/);
   assert.match(article, /data-line="8"/);
   assert.doesNotMatch(article, /cart|shopper|checkpoint/i);
+
+  const md = markdownReport(html);
+  assert.match(md, /## Failed: saving keeps the heading \(project main\)\n\n`tests\/dashboard-steps\.spec\.ts:3`/);
+  assert.match(md, /\*\*Requirement R1:\*\* After saving, the heading says goodbye/);
+  assert.match(md, /\*\*Expected:\*\* "goodbye"\s+\*\*Received:\*\* "hello"/);
+  assert.match(md, /\| 1 \| open the page \| Passed \|\n\| 2 \| expected: the heading says goodbye \| \*\*Failed\*\* \|\n\| 3 \| close the page \| Not reached \|/);
+  assert.match(md, /\*\*What happened:\*\* \S/);
+  const refs = [...md.matchAll(/\]\((media\/[^)]+)\)/g)].map((m) => m[1]);
+  assert.ok(refs.some((ref) => ref.endsWith('.webm')) && refs.some((ref) => ref.endsWith('.png')), md);
+  for (const ref of refs) assert.ok(existsSync(join(dirname(r.dashboardFile), ref)), ref);
+  assert.match(md, /!\[Screen when step 2 failed\]/);
 });
 
 test('a test that fails outside any test.step still gets the error, figures, the failing line and a fix prompt', async () => {

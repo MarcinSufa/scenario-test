@@ -765,10 +765,25 @@ function cardIndex(cards: Card[], testDataOnly = false): string {
   const index = cards.map((c) => {
     const errorGroups = new Map<string, number>();
     const errorGroup = (error: string) => errorGroups.get(error) ?? errorGroups.set(error, errorGroups.size + 1).size;
+    const failingCheck = c.checkpoints.length ? undefined : firstFailingCheck(c);
+    const failShot = failingCheck ? c.otherImages[0] : undefined;
+    const { expected, received } = failingCheck ? expectedAndReceived(failingCheck.error ?? c.errors[0]) : {};
     return {
       id: c.id,
       title: c.testTitle ?? c.title,
       project: c.project || null,
+      outcome: groupOf(c),
+      spec: `${c.specFile}:${c.line}`,
+      requirement: c.requirement ? { id: c.requirement.id, text: c.requirement.text } : null,
+      expected: expected ?? null,
+      received: received ?? null,
+      videos: c.videoHrefs,
+      images: [
+        ...c.checkpoints.flatMap((cp) => (cp.screenshotHref ? [{ name: `Cart at checkpoint ${cp.index ?? '?'}`, href: cp.screenshotHref }] : [])),
+        ...c.otherImages.map((s) => (s === failShot && failingCheck ? { name: `Screen when step ${failingCheck.n} failed`, href: s.href } : s)),
+      ],
+      notReached: c.checkpoints.length || !c.checks.length ? [] : stepsNotReached(c, c.source ? outline(c.source, c.line) : undefined).map((u) => ({ n: u.n, action: u.action })),
+      checkpoints: c.checkpoints.map((cp) => ({ n: cp.index, action: cp.action, expected: money(cp.expected.totalCents), displayed: displayedTotal(cp), passed: cp.match, differences: [...cp.mismatches, ...cp.problems] })),
       steps: c.checkpoints.length
         ? []
         : c.checks.map((s) => ({
