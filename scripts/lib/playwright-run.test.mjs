@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import path, { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { copyFixture } from '../__fixtures__/copy-fixture.mjs';
+import { markdownReport } from '../pr-artifact.mjs';
 import { singleFile } from '../single-file.mjs';
 import { resolveBrand } from './branding.mjs';
 import { playwrightProblem, targetProjectsToRecord, runPlaywright, specFilterPattern } from './playwright-run.mjs';
@@ -190,6 +191,17 @@ test('a failing ordinary test gets the same card as a cart test: steps, video ch
   assert.match(article, /class="scn-data"/);
   assert.match(article, /data-line="8"/);
   assert.doesNotMatch(article, /cart|shopper|checkpoint/i);
+
+  const md = markdownReport(html);
+  assert.match(md, /## Failed: saving keeps the heading \(project main\)\n\n`tests\/dashboard-steps\.spec\.ts:3`/);
+  assert.match(md, /\*\*Requirement R1:\*\* After saving, the heading says goodbye/);
+  assert.match(md, /\*\*Expected:\*\* "goodbye"\s+\*\*Received:\*\* "hello"/);
+  assert.match(md, /\| 1 \| open the page \| Passed \|\n\| 2 \| expected: the heading says goodbye \| \*\*Failed\*\* \|\n\| 3 \| close the page \| Not reached \|/);
+  assert.match(md, /\*\*What happened:\*\* \S/);
+  const refs = [...md.matchAll(/\]\((media\/[^)]+)\)/g)].map((m) => m[1]);
+  assert.ok(refs.some((ref) => ref.endsWith('.webm')) && refs.some((ref) => ref.endsWith('.png')), md);
+  for (const ref of refs) assert.ok(existsSync(join(dirname(r.dashboardFile), ref)), ref);
+  assert.match(md, /!\[Screen when step 2 failed\]/);
 });
 
 test('a test that fails outside any test.step still gets the error, figures, the failing line and a fix prompt', async () => {
@@ -577,6 +589,25 @@ test('the Dark mode button is a sun or moon icon that switches the page, ?theme 
     assert.equal((await look())[1], true, 'the choice is remembered');
     await page.goto(`${url}?theme=light`);
     assert.equal((await look())[1], false);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('between 861 and 1100 px wide the cart video stays in its column, clear of the timeline beside it', async () => {
+  const { chromium } = await import('@playwright/test');
+  const r = await runPlaywright({ cwd: fx.dir, profile, environment: 'local', spec: 'tests/demo-1-cart-total.spec.ts', outDir, label: 'narrow', env: fx.env });
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1055, height: 900 } });
+    await page.goto(pathToFileURL(r.dashboardFile).href);
+    // The fixture specs open no page, so no video: add the recording aside the renderer writes for a cart card.
+    await page.locator('.scn.is-active .split').evaluate((split) => split.insertAdjacentHTML('beforeend', '<aside class="vid"><div class="vid__frame"><video controls></video></div><div class="axis"><div class="axis__line"></div></div><div class="axis__times"><span>0:00</span><span>0:06</span></div><ol class="chapters"><li><button>1. Add Pliers</button></li></ol><ul class="vid__links"><li><a href="#">Open video file</a></li></ul><p class="sub">Other screenshots</p><ul class="thumbs"><li><img alt="" width="80" height="50"></li></ul></aside>'));
+    const vid = page.locator('.scn.is-active .vid');
+    const frame = await vid.locator('.vid__frame').boundingBox();
+    const axis = await vid.locator('.axis').boundingBox();
+    assert.ok(frame && axis, 'the cart card shows a video and its timeline');
+    assert.ok(frame.x + frame.width <= axis.x || frame.y + frame.height <= axis.y, `video ${JSON.stringify(frame)} covers the timeline ${JSON.stringify(axis)}`);
   } finally {
     await browser.close();
   }
