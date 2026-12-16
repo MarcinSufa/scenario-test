@@ -1407,7 +1407,7 @@ html:not(.js) .tabs__panel+.tabs__panel{border-top:1px solid var(--line)}
 @media screen and (max-width:1100px){
   .split{grid-template-columns:minmax(0,1fr)}
   .vid{position:static;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 20px;max-width:900px}
-  .vid__frame{grid-row:span 6}
+  .vid__frame{grid-row:span 6;align-self:start;width:100%;max-height:none}
 }
 @media screen and (max-width:860px){
   .strip{height:auto;min-height:var(--strip);flex-wrap:wrap;padding:8px 12px;gap:8px 12px}
