@@ -9,7 +9,7 @@
 
 1. **A committed profile** at `.scenario-test/profile.json` ([fields](../skills/scenario-test/profile.md)). A headless run cannot ask for one. Without a valid profile it exits 4 before it starts a paid session. The red environment must be reachable from the runner, or be started by your Playwright config.
 2. **Node.js** (the plugin's CI runs Node 24), the repository's dependencies (`npm ci`), Chromium for Playwright (`npx playwright install chromium --with-deps`) and the Claude Code CLI (`npm install --global @anthropic-ai/claude-code@2.1.346`, the version the example workflow pins).
-3. **The plugin**, checked out at a release tag outside the repository under test, for example `git clone --depth 1 --branch v0.3.0 https://github.com/MarcinSufa/scenario-test.git /tmp/scenario-test-plugin`. `v0.3.0` is the first release with `--summary-file`. While the plugin repository is private, clone it with a token that can only read it.
+3. **The plugin**, checked out at a release tag outside the repository under test, for example `git clone --depth 1 --branch v0.3.0 https://github.com/MarcinSufa/scenario-test.git /tmp/scenario-test-plugin`. `v0.3.0` is the first release with `--summary-file`.
 4. **Secrets** as masked pipeline variables:
 
 | Variable | For |
