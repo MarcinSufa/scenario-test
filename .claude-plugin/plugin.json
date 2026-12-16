@@ -1,6 +1,6 @@
 {
   "name": "scenario-test",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "license": "MIT",
   "description": "Write a Playwright test from a Jira ticket, a Slack post or a sentence before development starts, in a repository that already has Playwright: red run recorded per requirement, green run checked on unchanged test code.",
   "author": {
