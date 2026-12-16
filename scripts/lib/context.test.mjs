@@ -322,8 +322,16 @@ test('workDir accepts a relative subfolder inside the repository and resolves th
     assert.equal(workDirProblem(repo, { ...profile, workDir: 'web-e2e' }), null);
     assert.match(workDirProblem(repo, { ...profile, workDir: 'missing-e2e' }), /is not a directory/);
     assert.match(workDirProblem(repo, { ...profile, workDir: 'linked-e2e' }), /outside the repository/);
+    mkdirSync(join(repo, '..e2e'));
+    assert.equal(workDirProblem(repo, { ...profile, workDir: '..e2e' }), null);
+    symlinkSync(repo, join(repo, 'root-link'), 'junction');
+    assert.match(workDirProblem(repo, { ...profile, workDir: 'root-link' }), /is the repository root/);
   } finally {
     rmSync(repo, { recursive: true, force: true });
     rmSync(outside, { recursive: true, force: true });
   }
+});
+
+test('a relative SCENARIO_TEST_HOME resolves to an absolute folder, so evidence paths survive a workDir change', () => {
+  assert.equal(homeDir({ SCENARIO_TEST_HOME: 'relative-home' }), resolve('relative-home'));
 });

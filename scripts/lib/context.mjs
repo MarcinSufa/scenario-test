@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { BRAND_FILES } from './branding.mjs';
 
 export function homeDir(env = process.env) {
-  return env.SCENARIO_TEST_HOME || join(homedir(), '.scenario-test');
+  return env.SCENARIO_TEST_HOME ? resolve(env.SCENARIO_TEST_HOME) : join(homedir(), '.scenario-test');
 }
 
 export function slugOfUrl(url) {
@@ -273,7 +273,8 @@ export function workDirProblem(cwd, profile) {
   const dir = playwrightCwd(cwd, profile);
   if (!existsSync(dir) || !statSync(dir).isDirectory()) return `workDir ${profile.workDir} is not a directory`;
   const rel = relative(realpathSync(cwd), realpathSync(dir));
-  if (!rel || rel.startsWith('..') || isAbsolute(rel)) return `workDir ${profile.workDir} points outside the repository`;
+  if (!rel) return `workDir ${profile.workDir} is the repository root; leave workDir out instead`;
+  if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return `workDir ${profile.workDir} points outside the repository`;
   return null;
 }
 

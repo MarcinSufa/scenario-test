@@ -5,12 +5,12 @@ import fs, { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rea
 import { syncBuiltinESMExports } from 'node:module';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import path, { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { copyFixture } from '../__fixtures__/copy-fixture.mjs';
 import { singleFile } from '../single-file.mjs';
 import { resolveBrand } from './branding.mjs';
-import { playwrightProblem, runPlaywright, specFilterPattern } from './playwright-run.mjs';
+import { playwrightProblem, targetProjectsToRecord, runPlaywright, specFilterPattern } from './playwright-run.mjs';
 
 const fx = copyFixture();
 after(() => fx.cleanup());
@@ -904,4 +904,78 @@ test('shows invoice list', async ({ page }) => {
   } finally {
     repo.cleanup();
   }
+});
+
+test('a helper project records video only when it cannot also run as a dependency of a project that runs the target', () => {
+  const configDir = resolve('/repo');
+  const target = resolve('/repo/tests/read/list.spec.ts');
+  const recorded = (projects, extra = {}) => [...targetProjectsToRecord(projects, { configDir, target, skipped: [], path, ...extra })].sort();
+  assert.deepEqual(recorded([{ name: 'read', testDir: 'tests/read' }, { name: 'write', testDir: 'tests/write', dependencies: ['read'] }]), ['read']);
+  assert.deepEqual(recorded([{ name: 'bootstrap', testDir: 'tests/read' }, { name: 'main', testDir: 'tests/read', dependencies: ['bootstrap'] }]), ['main']);
+  assert.deepEqual(recorded([{ name: 'bootstrap' }, { name: 'main', dependencies: ['bootstrap'] }], { testDir: 'tests' }), ['main']);
+  assert.deepEqual(recorded([{ name: 'prepare', testDir: 'tests/read' }, { name: 'mid', testDir: 'tests/other', dependencies: ['prepare'] }, { name: 'main', testDir: 'tests', dependencies: ['mid'] }]), ['main']);
+  assert.deepEqual(recorded([{ name: 'read', testDir: 'tests' }, { name: 'write', testDir: 'tests', testMatch: '**/*.{spec,test}.ts', dependencies: ['read'] }]), ['write']);
+  const sticky = /tests[\\/]read[\\/]/g;
+  const regexLayout = [{ name: 'read', testDir: 'tests', testMatch: sticky }, { name: 'write', testDir: 'tests', testMatch: /tests[\\/]write[\\/]/, dependencies: ['read'] }];
+  assert.deepEqual(recorded(regexLayout), ['read']);
+  assert.deepEqual(recorded(regexLayout), ['read']);
+  assert.deepEqual(recorded([{ name: 'read', testDir: 'tests' }, { name: 'write', testDir: 'tests', testIgnore: [/read/], dependencies: ['read'] }]), ['read']);
+  assert.deepEqual(recorded([{ name: 'read', testDir: 'tests' }, { name: 'write', testDir: 'tests', testIgnore: '**/read/**', dependencies: ['read'] }]), ['write']);
+  assert.deepEqual(recorded([{ name: 'read', testDir: 'tests/read' }, { name: 'write', testDir: 'tests/write', dependencies: ['read'], teardown: 'cleanup' }, { name: 'cleanup', testDir: 'tests/read' }]), ['read']);
+  for (const name of ['setup', 'globalSetup', 'authSetup', 'auth-setup', 'authenticate', 'loginFlow', 'signIn', 'sign-in', 'seeding', 'teardown']) {
+    assert.deepEqual(recorded([{ name, testDir: 'tests/read' }, { name: 'write', testDir: 'tests/write', dependencies: [name] }]), [], name);
+  }
+  assert.deepEqual(recorded([{ name: 'read', testDir: 'tests/read' }, { name: 'write', testDir: 'tests/write', dependencies: ['read'] }], { skipped: ['read'] }), []);
+  assert.deepEqual(recorded([{ name: 'read', testDir: 'tests/read' }, { name: 'write', testDir: 'tests/write', dependencies: ['read'] }], { target: resolve('/repo/tests/read/setup.ts') }), []);
+  assert.deepEqual(recorded([{ name: 'read', testDir: 'tests/read' }, { name: 'write', testDir: 'tests/write', dependencies: ['read'] }], { target: '' }), []);
+  assert.deepEqual(recorded([{ name: 'read', testDir: '..e2e' }, { name: 'write', testDir: 'tests/write', dependencies: ['read'] }], { target: resolve('/repo/..e2e/list.spec.ts') }), ['read']);
+});
+
+test('a helper project that also runs as a dependency stays unrecorded and its passing tests get no card, even in the target spec file', async () => {
+  const repo = copyFixture();
+  try {
+    mkdirSync(join(repo.dir, 'tests', 'read'), { recursive: true });
+    writeFileSync(join(repo.dir, 'playwright.config.ts'), `import { defineConfig } from '@playwright/test';
+export default defineConfig({
+  projects: [
+    { name: 'bootstrap', testDir: './tests/read' },
+    { name: 'main', testDir: './tests/read', dependencies: ['bootstrap'] },
+  ],
+});
+`);
+    writeFileSync(join(repo.dir, 'tests', 'read', 'sign-in.spec.ts'), `import { test } from '@playwright/test';
+test('types the password', async ({ page }) => { await page.setContent('<input value="not-a-real-password">'); });
+`);
+    writeFileSync(join(repo.dir, 'tests', 'read', 'list.spec.ts'), `import { expect, test } from '@playwright/test';
+test('shows invoice list', async ({ page }) => {
+  await page.setContent('<h1>Invoices</h1>');
+  await expect(page.locator('h1')).toHaveText('Invoices');
+});
+`);
+    const depProfile = {
+      ...JSON.parse(readFileSync(join(repo.dir, '.scenario-test', 'profile.json'), 'utf8')),
+      testDir: 'tests',
+      configFiles: ['playwright.config.ts'],
+      runCommand: 'npx playwright test {spec} --project=main',
+    };
+    const result = await runPlaywright({ cwd: repo.dir, profile: depProfile, environment: 'local', spec: 'tests/read/list.spec.ts', outDir: join(repo.home, 'dep-bootstrap'), label: 'dep-bootstrap', env: repo.env });
+    assert.equal(result.problem, null);
+    assert.equal(result.exitCode, 0);
+    const runs = allTests(JSON.parse(readFileSync(result.reportFile, 'utf8'))).flatMap((s) => s.tests.map((item) => ({ title: s.title, project: item.projectName, video: item.results.some((r) => r.attachments.some((a) => a.name === 'video')) })));
+    assert.deepEqual(runs.filter((r) => r.project === 'bootstrap').map((r) => [r.title, r.video]).sort(), [['shows invoice list', false], ['types the password', false]]);
+    assert.deepEqual(runs.filter((r) => r.project === 'main').map((r) => [r.title, r.video]), [['shows invoice list', true]]);
+    const dashboardHtml = readFileSync(result.dashboardFile, 'utf8');
+    assert.match(dashboardHtml, /shows invoice list/);
+    assert.doesNotMatch(dashboardHtml, /types the password/);
+    assert.doesNotMatch(dashboardHtml, /project=bootstrap/);
+  } finally {
+    repo.cleanup();
+  }
+});
+
+test('the spec filter also matches the spec path relative to the workDir Playwright runs from', () => {
+  const pattern = new RegExp(specFilterPattern(fx.dir, 'ui/web-e2e/tests/cart.spec.ts', undefined, join(fx.dir, 'ui', 'web-e2e')));
+  assert.equal(pattern.test('tests/cart.spec.ts'), true);
+  assert.equal(pattern.test('ui/web-e2e/tests/cart.spec.ts'), true);
+  assert.equal(pattern.test('web-e2e/tests/cart.spec.ts'), false);
 });

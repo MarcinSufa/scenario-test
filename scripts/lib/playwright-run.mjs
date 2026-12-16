@@ -58,9 +58,41 @@ function isCommonJs(configPath) {
   }
 }
 
-// Setup and teardown projects stay unrecorded: their pages sign in and a video would show the credentials.
-// A normal test project listed in another project's dependencies (for example a read project before a write project)
-// still records video when it is the project running the target spec.
+// A project records video only when it may run the target spec and cannot also run as a dependency of such a project:
+// Playwright runs a dependency's whole file set without the spec filter, so its sign-in and seed tests would be filmed.
+// When a string glob makes this unclear, the project is assumed to run the target, which keeps its dependencies unrecorded.
+// Setup-like names, teardowns and skipped projects never record: their pages sign in and a video would show the credentials.
+export function targetProjectsToRecord(projects, { configDir, target, testDir, testMatch, testIgnore, skipped, path }) {
+  if (!target || /(?:^|[./_-])(?:setup|teardown)\.[cm]?[jt]sx?$/i.test(target.replaceAll('\\', '/'))) return new Set();
+  const unixTarget = target.replaceAll('\\', '/');
+  const matches = (pattern) => [target, unixTarget].some((file) => {
+    pattern.lastIndex = 0;
+    return pattern.test(file);
+  });
+  const patterns = (value) => [value].flat().filter((pattern) => pattern !== undefined);
+  const mayRun = (project) => {
+    const rel = path.relative(path.resolve(configDir, project.testDir || testDir || '.'), target);
+    if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return false;
+    const match = patterns(project.testMatch ?? testMatch);
+    if (match.length > 0 && match.every((pattern) => pattern instanceof RegExp) && !match.some(matches)) return false;
+    return !patterns(project.testIgnore ?? testIgnore).some((pattern) => pattern instanceof RegExp && matches(pattern));
+  };
+  const byName = new Map(projects.map((project) => [project.name, project]));
+  const dependencies = new Set();
+  const visit = (project) => {
+    for (const name of [...(project?.dependencies ?? []), ...(project?.teardown ? [project.teardown] : [])]) {
+      if (dependencies.has(name)) continue;
+      dependencies.add(name);
+      visit(byName.get(name));
+    }
+  };
+  const runners = projects.filter(mayRun);
+  runners.forEach(visit);
+  const teardowns = new Set(projects.map((project) => project.teardown).filter(Boolean));
+  const setupLike = (name) => /(?:^|[^a-z])(?:setup|teardown|auth|log-?in|sign-?in|seed)/i.test(String(name ?? '').replace(/([a-z0-9])([A-Z])/g, '$1-$2'));
+  return new Set(runners.map((project) => project.name).filter((name) => !dependencies.has(name) && !teardowns.has(name) && !skipped.includes(name) && !setupLike(name)));
+}
+
 function generatedConfigSource(configPath, skipSetup, targetSpec) {
   const commonJs = isCommonJs(configPath);
   const specifier = JSON.stringify(`./${basename(configPath)}`);
@@ -68,59 +100,29 @@ function generatedConfigSource(configPath, skipSetup, targetSpec) {
   const load = commonJs
     ? `const _path = require('node:path');\nconst loaded = require(${specifier});\nconst base = loaded.default ?? loaded;`
     : `import _path from 'node:path';\nimport base from ${specifier};`;
+  // The function is copied as source so the generated config and the unit tests run the same code.
   return `${load}
 
 const { projects = [], ...rest } = base;
-const _configDir = ${JSON.stringify(dirname(configPath))};
-const _target = ${JSON.stringify(targetSpec ?? '')};
-const _isSetupFile = /(?:^|[./_-])(?:setup|teardown)\\.[cm]?[jt]sx?$/i.test(_target);
-const _isSetupProject = (name) => /(?:^|[^a-z])(?:setup|teardown|auth|login|seed)(?:[^a-z]|$)/i.test(String(name || ''));
-const _globToRegExp = (pattern) => {
-  let out = '^';
-  for (let i = 0; i < pattern.length; i += 1) {
-    if (pattern.startsWith('**/', i)) { out += '(?:.*/)?'; i += 2; }
-    else if (pattern.startsWith('**', i)) { out += '.*'; i += 1; }
-    else if (pattern[i] === '*') out += '[^/]*';
-    else if (pattern[i] === '?') out += '[^/]';
-    else out += pattern[i].replace(/[.+^\${}()|[\\]\\\\]/g, '\\\\$&');
-  }
-  return new RegExp(out + '$');
-};
-const _matchesAny = (patterns, rel, full) => {
-  const list = Array.isArray(patterns) ? patterns : [patterns];
-  const baseName = _path.basename(rel);
-  return list.some((pat) => {
-    if (pat instanceof RegExp) return pat.test(full) || pat.test(rel);
-    const s = String(pat).replaceAll('\\\\', '/');
-    const rx = _globToRegExp(s);
-    return s.includes('/') ? rx.test(rel) : rx.test(baseName) || rx.test(rel);
-  });
-};
-const teardowns = new Set(projects.map((p) => p.teardown).filter(Boolean));
+const targetProjectsToRecord = ${targetProjectsToRecord.toString()};
 const helpers = new Set(projects.flatMap((p) => [...(p.dependencies ?? []), ...(p.teardown ? [p.teardown] : [])]));
-const skipped = new Map(projects.filter((p) => ${JSON.stringify(skipSetup)}.includes(p.name)).map((p) => [p.name, p.dependencies ?? []]));
+const skippedNames = ${JSON.stringify(skipSetup)};
+const skipped = new Map(projects.filter((p) => skippedNames.includes(p.name)).map((p) => [p.name, p.dependencies ?? []]));
 const withoutSkipped = (names, seen = new Set()) => [...new Set(names.flatMap((name) => {
   if (!skipped.has(name)) return [name];
   if (seen.has(name)) return [];
   seen.add(name);
   return withoutSkipped(skipped.get(name), seen);
 }))];
-const _runsTarget = (p) => {
-  if (!_target || _isSetupFile || _isSetupProject(p.name) || teardowns.has(p.name) || skipped.has(p.name)) return false;
-  const dir = _path.resolve(_configDir, p.testDir ?? rest.testDir ?? '.');
-  const rel = _path.relative(dir, _target).replaceAll('\\\\', '/');
-  if (!rel || rel.startsWith('..') || _path.isAbsolute(rel)) return false;
-  const full = _target.replaceAll('\\\\', '/');
-  const match = p.testMatch ?? rest.testMatch ?? /.*\\.(?:spec|test)\\.[cm]?[jt]sx?$/;
-  if (!_matchesAny(match, rel, full)) return false;
-  const ignore = p.testIgnore ?? rest.testIgnore;
-  if (ignore && _matchesAny(ignore, rel, full)) return false;
-  return true;
+const runnable = projects.map((p) => ({ ...p, dependencies: withoutSkipped(p.dependencies ?? []) }));
+const recorded = targetProjectsToRecord(runnable, { configDir: ${JSON.stringify(dirname(configPath))}, target: ${JSON.stringify(targetSpec ?? '')}, testDir: rest.testDir, testMatch: rest.testMatch, testIgnore: rest.testIgnore, skipped: skippedNames, path: _path });
+const withVideo = (p) => {
+  if (recorded.has(p.name)) return { ...p, use: { ...p.use, video: 'on' }, metadata: { ...p.metadata, scenarioTestRecorded: true } };
+  return helpers.has(p.name) ? p : { ...p, use: { ...p.use, video: 'on' } };
 };
-const withVideo = (p) => (helpers.has(p.name) && !_runsTarget(p) ? p : { ...p, use: { ...p.use, video: 'on' } });
 
 ${commonJs ? 'module.exports =' : 'export default'} projects.length
-  ? { ...rest, projects: projects.map((p) => withVideo({ ...p, dependencies: withoutSkipped(p.dependencies ?? []) })) }
+  ? { ...rest, projects: runnable.map(withVideo) }
   : { ...rest, use: { ...rest.use, video: 'on' } };
 `;
 }
@@ -162,7 +164,6 @@ export async function runPlaywright({ cwd, profile, environment, spec, outDir, l
     SCENARIO_TEST_DASHBOARD_BRAND: JSON.stringify(resolveBrand(cwd, profile.dashboard)),
     SCENARIO_TEST_MASK_VALUES: JSON.stringify(Object.values(requiredSecrets(cwd, profile, env)).filter(Boolean)),
     SCENARIO_TEST_TEST_DATA_ONLY: selectedEnvironment.testDataOnly ? '1' : '0',
-    SCENARIO_TEST_SPEC_FILE: targetSpec,
   };
   if (profile.baseUrlVar) childEnv[profile.baseUrlVar] = selectedEnvironment.baseUrl;
   const jiraNames = new Set(JIRA_ENV_NAMES.map((name) => name.toUpperCase()));
