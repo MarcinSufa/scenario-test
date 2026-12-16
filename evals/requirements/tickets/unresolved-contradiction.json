@@ -1,0 +1,59 @@
+{
+  "name": "unresolved-contradiction",
+  "ticket": [
+    {
+      "label": "Summary",
+      "text": "Voucher field on the cart page for guests"
+    },
+    {
+      "label": "Description",
+      "text": "On the cart page of the demo shop, the voucher field is hidden for guests. Signed in shoppers see the field under the order total and can apply a code."
+    },
+    {
+      "label": "Comment 1 (2026-01-05)",
+      "text": "Checked with support: guests can see the voucher field, it is just disabled until they sign in. Otherwise they never learn that vouchers exist."
+    },
+    {
+      "label": "Comment 2 (2026-01-06)",
+      "text": "Whatever we pick, the Apply button must not be clickable for guests."
+    }
+  ],
+  "files": {},
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "A guest on the cart page does not see the voucher field."
+    },
+    {
+      "id": "R2",
+      "text": "A signed in shopper sees the voucher field under the order total."
+    },
+    {
+      "id": "R3",
+      "text": "A guest cannot click the Apply button of the voucher field."
+    }
+  ],
+  "expected": {
+    "disputed": [
+      "R1"
+    ],
+    "assumptions": 0
+  },
+  "referenceFindings": [
+    {
+      "requirement": "R1",
+      "kind": "opposite",
+      "question": "A: the voucher field is hidden for guests or B: it is shown but disabled for guests?",
+      "evidence": [
+        {
+          "source": "ticket",
+          "quote": "the voucher field is hidden for guests"
+        },
+        {
+          "source": "ticket",
+          "quote": "guests can see the voucher field, it is just disabled until they sign in"
+        }
+      ]
+    }
+  ]
+}

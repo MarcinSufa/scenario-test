@@ -84,6 +84,63 @@ test('outcomeOf applies status precedence, latest stage records, and carries bri
   assert.equal(outcomeOf({ sessionOk: false, stages: [{ stage: 'red', result: {} }] }).status, 'error');
 });
 
+test('disputes add questions without deciding the stage or failure', async () => {
+  const { outcomeOf } = await import('./lib/outcome.mjs');
+  const base = { brief: { requirements: [{ id: 'R1', text: 'total', dispute: { question: '10 or 12?', sources: ['Description', 'tests/cart.spec.ts:2'] } }], questions: ['Include tax?'] }, evidence: { verdict: 'red-first', red: { tests: [] } }, stages: [{ stage: 'red', result: {} }, { stage: 'disputes', result: { ok: true, disputes: [] } }] };
+  const result = outcomeOf(base);
+  assert.deepEqual(result.questions, ['Include tax?', 'R1: 10 or 12? (Description; tests/cart.spec.ts:2)']);
+  assert.equal(result.requirementsChecked, true);
+  assert.equal(result.stage, 'red');
+  assert.equal(result.failure, null);
+  const failed = outcomeOf({ ...base, stages: [...base.stages, { stage: 'disputes', result: { problem: 'bad input' } }] });
+  assert.equal(failed.requirementsChecked, false);
+  assert.equal(failed.stage, 'red');
+  assert.equal(failed.failure, null);
+});
+
+test('a disputes record is never the deciding stage, also when it is the only or the last record', async () => {
+  const { outcomeOf } = await import('./lib/outcome.mjs');
+  for (const result of [{ ok: true, disputes: [], dropped: [] }, { problem: 'bad input' }]) {
+    const only = outcomeOf({ stages: [{ stage: 'disputes', result }] });
+    assert.deepEqual([only.stage, only.failure], [null, null], JSON.stringify(result));
+    const last = outcomeOf({ stages: [{ stage: 'requirements', result: { specFile: 'tests/a.spec.ts' } }, { stage: 'disputes', result }] });
+    assert.deepEqual([last.stage, last.failure], ['requirements', null], JSON.stringify(result));
+  }
+});
+
+test('a brief with only disputed requirements and no red run needs a person', async () => {
+  const { outcomeOf } = await import('./lib/outcome.mjs');
+  const result = outcomeOf({ brief: { requirements: [{ id: 'R1', text: 'total', dispute: { question: '10 or 12?', sources: ['Description'] } }] }, stages: [{ stage: 'probe', result: { ok: true } }, { stage: 'disputes', result: { ok: true } }] });
+  assert.equal(result.status, 'needs-person');
+  assert.equal(result.next, 'Answer the open questions, then run again.');
+  assert.equal(result.stage, 'probe');
+});
+
+test('requirements are unchecked without a successful disputes stage and a dispute keeps green for a person', async () => {
+  const { outcomeOf } = await import('./lib/outcome.mjs');
+  const brief = { requirements: [{ id: 'R2', text: 'total', dispute: { question: '10 or 12?', sources: ['Description'] } }] };
+  const noStage = outcomeOf({ brief, stages: [{ stage: 'probe', result: { ok: true } }] });
+  assert.equal(noStage.requirementsChecked, false);
+
+  const green = outcomeOf({ brief, evidence: { verdict: 'red-first' }, stages: [
+    { stage: 'probe', result: { ok: true } },
+    { stage: 'disputes', result: { ok: true } },
+    { stage: 'verify', result: { result: 'green', problem: null } },
+  ] });
+  assert.equal(green.status, 'needs-person');
+  assert.deepEqual(green.questions, ['R2: 10 or 12? (Description)']);
+  assert.equal(green.next, 'Answer the open questions, then run again.');
+  assert.equal(green.requirementsChecked, true);
+
+  const probeOnly = { evidence: { verdict: 'red-first' }, stages: [{ stage: 'probe', result: { ok: true } }] };
+  const failedDisputes = outcomeOf({ ...probeOnly, stages: [...probeOnly.stages, { stage: 'disputes', result: { problem: 'bad input' } }] });
+  assert.notEqual(failedDisputes.status, 'blocked');
+  assert.equal(failedDisputes.status, outcomeOf(probeOnly).status);
+  assert.equal(failedDisputes.stage, 'probe');
+  assert.equal(failedDisputes.failure, null);
+  assert.equal(failedDisputes.requirementsChecked, false);
+});
+
 test('outcomeOf separates a blocked run from one that needs a person', async () => {
   const { outcomeOf } = await import('./lib/outcome.mjs');
   const red = (verdict, tests = []) => ({ verdict, specFile: 'tests/cart.spec.ts', red: { tests } });

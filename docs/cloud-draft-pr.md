@@ -65,7 +65,7 @@ Use `fetch-depth: 0` in that checkout, so the red commit is there.
 | `evidenceDir`, `dashboardDir` | Folders on the machine that ran it |
 | `testDataOnly` | Whether the red environment was marked so before the session started |
 | `testCodeMatchesRed` | `false` when the test code was edited after its red run |
-| `openConfirmations`, `failure`, `next` | The same as in `result.json` |
+| `assumptions`, `questions`, `openConfirmations`, `failure`, `next` | The same as in `result.json`; the draft pull request lists the assumptions and the questions for a person above the verdict |
 
 For an issue outside this workflow, save it and pass the file. Known credential patterns in it are masked:
 

@@ -119,6 +119,41 @@ test('a proved red becomes a branch with only the spec and a draft pull request'
   assert.match(pr.stepSummary(), /https:\/\/github\.example\/pull\/1/);
 });
 
+test('assumptions and questions appear before the verdict and in the no pull request summary', { skip }, () => {
+  const summary = { ...proved, assumptions: ['@someone <img src=x>'], questions: ['Should tax be included?'] };
+  const pr = openPr(summary);
+  const body = pr.prBody();
+  const opening = 'An agent wrote this spec from the text of a ticket. Read the spec before you run it.';
+  assert.ok(body.indexOf(opening) < body.indexOf('### Assumptions'));
+  assert.ok(body.indexOf(opening) < body.indexOf('### Questions for a person'));
+  assert.ok(body.indexOf('### Assumptions') < body.indexOf('**Verdict:'));
+  assert.ok(body.indexOf('### Questions for a person') < body.indexOf('**Verdict:'));
+  assert.match(body, /^ {4}@someone <img src=x>$/m);
+  assert.match(body, /^ {4}Should tax be included\?$/m);
+  assert.doesNotMatch(body, /^@someone <img src=x>$/m);
+  const noPr = openPr({ ...summary, specFile: null, status: 'needs-person', verdict: 'inconclusive' }, { spec: null });
+  assert.equal(noPr.result.status, 0, noPr.result.stderr);
+  const stepSummary = noPr.stepSummary();
+  assert.ok(stepSummary.indexOf('### Assumptions') >= 0 && stepSummary.indexOf('### Questions for a person') >= 0);
+  assert.match(stepSummary, /^ {4}@someone <img src=x>$/m);
+  assert.match(stepSummary, /^ {4}Should tax be included\?$/m);
+  assert.doesNotMatch(stepSummary, /^@someone <img src=x>$/m);
+});
+
+test('older summaries without assumptions and questions still open a draft', { skip }, () => {
+  const pr = openPr(proved);
+  assert.equal(pr.result.status, 0, pr.result.stderr);
+  const body = pr.prBody();
+  assert.match(body, /\*\*Verdict: red-first\*\*/);
+  assert.doesNotMatch(body, /### Assumptions|### Questions for a person/);
+  const empty = openPr({ ...proved, assumptions: [], questions: [] });
+  assert.equal(empty.result.status, 0, empty.result.stderr);
+  assert.doesNotMatch(empty.prBody(), /### Assumptions|### Questions for a person/);
+  const noPr = openPr({ ...proved, specFile: null, status: 'needs-person', verdict: 'inconclusive' }, { spec: null });
+  assert.equal(noPr.result.status, 0, noPr.result.stderr);
+  assert.doesNotMatch(noPr.stepSummary(), /### Assumptions|### Questions for a person/);
+});
+
 test('unconfirmed failures get a reviewer section that keeps artifact text inert', { skip }, () => {
   const pr = openPr(unconfirmed, { env: { DASHBOARD_URL: 'https://evil.example/x' } });
   assert.equal(pr.result.status, 0, pr.result.stderr);

@@ -198,11 +198,22 @@ jobs:
               echo "No dashboard: there was no red run, the environment is not \`testDataOnly: true\`, or packing failed"
             fi
           }
+          open_items() {
+            if [ "$(field '(.assumptions // []) | type == "array" and length > 0')" = true ]; then
+              echo "### Assumptions"
+              block '.assumptions | map(tostring) | join("\n")'
+            fi
+            if [ "$(field '(.questions // []) | type == "array" and length > 0')" = true ]; then
+              echo "### Questions for a person"
+              block '.questions | map(tostring) | join("\n")'
+            fi
+          }
           no_pr() {
             {
               echo "## No pull request"
               echo
               echo "$1"
+              open_items
               block '"Verdict: \(.verdict)\nStatus: \(.status)\nReference: \(.reference // "none")\nProblem: \(.failure.message // .failure.title // "none")\nNext: \(.next // "none")"'
               links
             } >> "$GITHUB_STEP_SUMMARY"
@@ -247,6 +258,7 @@ jobs:
           {
             echo "An agent wrote this spec from the text of a ticket. Read the spec before you run it."
             echo
+            open_items
             echo "**Verdict: $verdict**"
             echo
             links

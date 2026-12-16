@@ -42,7 +42,7 @@ The exit code and `status` come from what the scripts recorded, not from the age
 | 3 | `needs-person` | A requirement is not proved, a question is open, the repair budget is spent, or verification failed or needs acceptance | Pass the spec and `next` to a person |
 | 4 | `blocked` | The profile, environment, login or another setup step failed, or a script could not finish its run | Fail; `next` names the step to fix |
 
-`result.json` holds `status`, `verdict`, `stage` (where it was decided), `failure`, `specFile`, `requirements` with their outcomes, `assumptions`, `questions`, `openConfirmations` and `next`. `next` is one sentence saying what to do; `openConfirmations` lists each red test nobody has confirmed, with what a person needs to judge it and one `evidence.mjs confirm` command per answer. The summary file carries the same `failure`, `openConfirmations` and `next`.
+`result.json` holds `status`, `verdict`, `stage` (where it was decided), `failure`, `specFile`, `requirements` with their outcomes, `assumptions`, `questions`, `requirementsChecked`, `openConfirmations` and `next`. `questions` also holds one entry per disputed requirement, `R2: <question> (<places>)`, and any entry in it makes the run wait for a person. `requirementsChecked` is true when the last quote check by `check-disputes.mjs` succeeded. `next` is one sentence saying what to do; `openConfirmations` lists each red test nobody has confirmed, with what a person needs to judge it and one `evidence.mjs confirm` command per answer. The summary file carries the same `failure`, `assumptions`, `questions`, `openConfirmations` and `next`.
 
 ## Keep the dashboard and the evidence
 
@@ -94,7 +94,7 @@ scenario-test:
     - test_data_only=$(node -p "const e = Object.values(require('./.scenario-test/profile.json').environments || {}); e.length > 0 && e.every((x) => x.testDataOnly === true)")
     - code=0; node "$PLUGIN/scripts/headless.mjs" "$SCENARIO_SOURCE" --summary-file out/summary.json || code=$?
     - spec=$(node -p "require('./out/summary.json').specFile || ''" || true)
-    - if [ -n "$spec" ]; then node "$PLUGIN/scripts/evidence.mjs" export --spec "$spec" --out out/evidence || true; cp -- "$spec" out/; fi
+    - if [ -n "$spec" ] && [ -f "$spec" ]; then node "$PLUGIN/scripts/evidence.mjs" export --spec "$spec" --out out/evidence || true; cp -- "$spec" out/; fi
     - dashboard=$(node -p "const s = require('./out/summary.json'); (s.testDataOnly === true && s.dashboardDir) || ''" || true)
     - if [ "$test_data_only" = true ] && [ -n "$dashboard" ]; then node "$PLUGIN/scripts/single-file.mjs" "$dashboard" --out out/dashboard.html || true; fi
     - node -p "const s = require('./out/summary.json'); s.verdict + ': ' + s.next" || true

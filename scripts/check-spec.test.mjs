@@ -72,6 +72,25 @@ test('expect.soft and expect.poll count as an expect', () => {
   assert.deepEqual(rules(source), []);
 });
 
+test('a disputed requirement with a test must be a gap, including only and skip tests', () => {
+  for (const source of [VALID, VALID.replace("test('R1", "test.only('R1"), VALID.replace("test('R1", "test.skip('R1")]) {
+    const result = checkSpec(source, { requirements: R, disputed: ['R1'] });
+    const violation = result.violations.find(({ rule }) => rule === 'requirement-disputed');
+    assert.ok(violation);
+    assert.equal(violation.message, 'Requirement R1 is disputed; make it a gap until its question is answered');
+  }
+  assert.deepEqual(rules(without('R1 total after removing a line') + gapFor('R1'), { disputed: ['R1'] }), []);
+  assert.ok(rules(VALID + gapFor('R1'), { disputed: ['R1'] }).includes('requirement-disputed'));
+  assert.deepEqual(rules(VALID, { disputed: [] }), []);
+  const quoted = `test('badge', { annotation: { 'type': 'requirement', 'description': 'R2' } }, async () => {
+  await test.step('expected: badge shows 3', async () => {
+    expect(3).toBe(3);
+  });
+});
+`;
+  assert.ok(rules(without('R2 quantity badge') + quoted, { disputed: ['R2'] }).includes('requirement-disputed'));
+});
+
 test('simulated annotations require a non-empty description and route calls require the annotation', () => {
   const missingDescription = VALID.replace("{ type: 'requirement', description: 'R1' }", "{ type: 'requirement', description: 'R1' }, { type: 'simulated' }");
   assert.ok(checkSpec(missingDescription, { requirements: R }).violations.some(({ rule }) => rule === 'simulated-description'));
@@ -95,4 +114,16 @@ test('the CLI names a secret variable and never prints its value', () => {
   } finally {
     fx.cleanup();
   }
+});
+
+test('the CLI loads disputed requirement ids from the requirements file', () => {
+  const fx = copyFixture();
+  try {
+    const requirementsPath = join(fx.dir, 'requirements.json');
+    writeFileSync(requirementsPath, JSON.stringify({ requirements: R.map((id) => ({ id, ...(id === 'R1' ? { dispute: { question: 'Should the total be 5 or 10?', sources: ['Description'] } } : {}) })) }));
+    const cli = fileURLToPath(new URL('./check-spec.mjs', import.meta.url));
+    const result = spawnSync(process.execPath, [cli, 'tests/demo-1-cart-total.spec.ts', '--requirements', 'requirements.json'], { cwd: fx.dir, env: fx.env, encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.ok(JSON.parse(result.stdout).violations.some(({ rule, message }) => rule === 'requirement-disputed' && message === 'Requirement R1 is disputed; make it a gap until its question is answered'));
+  } finally { fx.cleanup(); }
 });

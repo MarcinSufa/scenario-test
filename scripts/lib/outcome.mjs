@@ -73,10 +73,13 @@ export function outcomeOf({ stages, brief = null, evidence = null, sessionOk = t
   const verifyNeedsPerson = ['failed', 'needs-acceptance'].includes(verify?.result.result);
   const verifiedGreen = deciding?.stage === 'verify' && GREEN.includes(deciding.result.result);
   const verdict = evidence?.verdict ?? null;
-  const questions = brief?.questions ?? [];
+  const questions = [
+    ...brief?.questions ?? [],
+    ...(brief?.requirements ?? []).filter(({ dispute }) => dispute).map(({ id, dispute }) => `${id}: ${dispute.question} (${dispute.sources.join('; ')})`),
+  ];
 
   let status = 'error';
-  let decidedBy = last('red', 'verify') ?? deciding ?? stages.at(-1);
+  let decidedBy = last('red', 'verify') ?? deciding ?? stages.findLast((record) => record.stage !== 'disputes');
   if (sessionOk && stages.length) {
     if (stopped(deciding) || suspect) {
       status = 'blocked';
@@ -108,6 +111,7 @@ export function outcomeOf({ stages, brief = null, evidence = null, sessionOk = t
     }),
     assumptions: brief?.assumptions ?? [],
     questions,
+    requirementsChecked: last('disputes')?.result.ok === true,
     openConfirmations,
     next: nextStep({ status, stage, failure, verdict, questions, openConfirmations, red, verify }),
   };

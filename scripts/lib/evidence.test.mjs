@@ -65,6 +65,23 @@ test('validateBrief accepts optional assumptions and questions and rejects inval
   assert.deepEqual(validateBrief({ reference: null, kind: 'scenario', requirements: [] }), []);
 });
 
+test('validateBrief accepts a dispute with actual and validates its question and sources', () => {
+  const valid = { reference: null, kind: 'scenario', requirements: [{ id: 'R1', text: 'saved total', actual: '10', dispute: { question: 'Should it show 10 or 12?', sources: ['Description, line 2', 'tests/cart.spec.ts:8'] } }] };
+  const withDispute = (dispute) => ({ ...valid, requirements: [{ ...valid.requirements[0], dispute }] });
+  assert.deepEqual(validateBrief(valid), []);
+  assert.deepEqual(validateBrief(withDispute({ question: 'Should it show 10 or 12?', sources: ['Description', 'Comment 1 (2026-01-05)', 'Summary', 'x'.repeat(200)] })), []);
+  const question = 'Should it show 10 or 12?';
+  for (const dispute of [
+    null, {}, 'Should it show 10 or 12?',
+    { sources: ['Description'] }, { question: '', sources: ['Description'] }, { question: 'Two\nlines?', sources: ['Description'] }, { question: 'Ask user@example.com?', sources: ['Description'] },
+    { question }, { question, sources: 'Description' }, { question, sources: [] }, { question, sources: Array(5).fill('Description') },
+    { question, sources: ['two\nlines'] }, { question, sources: ['x'.repeat(201)] }, { question, sources: ['user@example.com'] }, { question, sources: [''] }, { question, sources: [3] },
+  ]) {
+    const errors = validateBrief(withDispute(dispute));
+    assert.ok(errors.length > 0 && errors.every((item) => item.startsWith('requirements[0] dispute')), JSON.stringify(dispute));
+  }
+});
+
 test('evidence rejects a case-only spec path collision and names both paths', () => {
   const dir = mkdtempSync(join(tmpdir(), 'scenario-test-identity-'));
   try {

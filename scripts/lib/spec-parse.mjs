@@ -147,10 +147,14 @@ function readString(source, range) {
 }
 
 function stringProperty(text, name) {
-  const match = maskCode(text).match(new RegExp(`\\b${name}\\s*:\\s*(?=['"])`));
+  const match = [...maskCode(text).matchAll(/(?<=[{,]\s*)([\w$]+|(['"]) *\2)\s*:\s*(?=['"`])/g)]
+    .find((found) => [name, `'${name}'`, `"${name}"`].includes(text.slice(found.index, found.index + found[1].length)));
   if (!match) return null;
   const start = match.index + match[0].length;
-  return readString(text, { start, end: skipString(text, start) + 1 });
+  const end = skipString(text, start) + 1;
+  if (text[start] !== '`') return readString(text, { start, end });
+  const body = text.slice(start + 1, end - 1);
+  return body.includes('${') ? null : body;
 }
 
 function annotation(source, args, type) {
@@ -168,8 +172,8 @@ function annotation(source, args, type) {
 export function simulatedAnnotations(source) {
   return [...maskCode(source).matchAll(/\{[^{}]*\}/g)]
     .map((match) => ({ index: match.index, text: source.slice(match.index, match.index + match[0].length) }))
-    .filter(({ text }) => /\btype\s*:\s*(['"`])simulated\1/.test(text))
-    .map(({ index, text }) => ({ index, described: /\bdescription\b(?!\s*:\s*(['"`])\s*\1)/.test(text) }));
+    .filter(({ text }) => stringProperty(text, 'type') === 'simulated')
+    .map(({ index, text }) => ({ index, described: /\bdescription\b(?!['"]?\s*:\s*(['"`])\s*\1)/.test(text) }));
 }
 
 function bodyRange(source, args) {

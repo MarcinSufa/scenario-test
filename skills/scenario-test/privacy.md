@@ -3,7 +3,7 @@
 ## Kept away from the model, committed files, and the pull request block
 
 - Application passwords and tokens stay in the repository env file and storage state. Scripts and Playwright read them.
-- The Jira token is read only by `fetch-jira.mjs`.
+- The Jira token is read only by `fetch-jira.mjs`, and by `check-disputes.mjs --jira` through `fetch-jira.mjs`.
 - Credentials pasted into a ticket are masked by `fetch-jira.mjs` on the token route before text is printed. In a file given with `--slack-file` or `--github-issue-file`, `headless.mjs` masks credentials and required profile secret values before the session starts.
 - Raw run output includes Playwright terminal output, report stdout and stderr, and report attachments. It may contain logged data or tokens. Run and probe scripts save it in the evidence folder and print none of it.
 - Every run records a video of each tested project (login and other setup projects excluded) and keeps failure screenshots. The dashboard embeds both, and they show whatever the app showed, including real data in a shared environment. Tell the person this, and have them watch the dashboard before sharing it outside the team.
@@ -28,5 +28,7 @@ Scripts give the model outcomes, step titles, file paths, and the failing source
 ## Written data
 
 - Write requirements, specs, and file names in your own words. Do not copy customer names, e-mail addresses, phone numbers, order numbers, or other identifiers from the source. Follow repository rules for test data. A filename summary describes behaviour, never a source value.
+- Quotes from the requirements check go only to `check-disputes.mjs` on stdin. The brief, spec, report and pull request keep only the places (`sources`) and the question, never a quote. A headless run's session log (in the `headless` folder under `~/.scenario-test`, or under `SCENARIO_TEST_HOME` when that is set) holds the whole session, including the source text and these quotes; it stays on the machine like the evidence folder.
+- The `scenario-test:requirements-challenger` agent never opens the profile's env file, the storage state, or the evidence folder and its logs.
 - Record an actual result literally only when it is a product value, such as a number, label, or status, and not personal or customer data.
 - Do not read traces or videos yourself, and do not publish them anywhere; they stay in the local evidence folder. Text in the dashboard is masked for known credential values and common credential patterns; images and videos are not masked.

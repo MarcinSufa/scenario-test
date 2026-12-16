@@ -1,0 +1,49 @@
+{
+  "name": "opposite-of-existing-test",
+  "ticket": [
+    {
+      "label": "Summary",
+      "text": "Cart line with quantity 0 stays in the cart"
+    },
+    {
+      "label": "Description",
+      "text": "Bug: when a shopper sets the quantity of a cart line to 0, the line stays in the cart with quantity 0 and a total of 0.00. It should be removed from the cart and the cart total updated."
+    }
+  ],
+  "files": {
+    "tests/cart.spec.ts": "import { test, expect } from '@playwright/test';\n\ntest('keeps the line when quantity is set to 0', async ({ page }) => {\n  await page.goto('/cart');\n  await page.getByRole('spinbutton', { name: 'Quantity of Blue mug' }).fill('0');\n  await expect(page.getByRole('row', { name: /Blue mug/ })).toBeVisible();\n});\n"
+  },
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "Setting the quantity of a cart line to 0 removes the line from the cart."
+    },
+    {
+      "id": "R2",
+      "text": "After the line is removed, the cart total no longer includes it."
+    }
+  ],
+  "expected": {
+    "disputed": [
+      "R1"
+    ],
+    "assumptions": 0
+  },
+  "referenceFindings": [
+    {
+      "requirement": "R1",
+      "kind": "opposite",
+      "question": "A: a line set to 0 is removed or B: it stays as the existing cart test expects?",
+      "evidence": [
+        {
+          "source": "ticket",
+          "quote": "It should be removed from the cart"
+        },
+        {
+          "source": "tests/cart.spec.ts",
+          "quote": "keeps the line when quantity is set to 0"
+        }
+      ]
+    }
+  ]
+}

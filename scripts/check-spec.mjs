@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadProfile, requiredSecrets } from './lib/context.mjs';
@@ -14,7 +14,7 @@ function offsetOfLine(source, line) {
   return offset;
 }
 
-export function checkSpec(source, { requirements = [], secrets = {} } = {}) {
+export function checkSpec(source, { requirements = [], secrets = {}, disputed = [] } = {}) {
   const violations = [];
   const warnings = [];
   const masked = maskCode(source);
@@ -83,6 +83,7 @@ export function checkSpec(source, { requirements = [], secrets = {} } = {}) {
     const offset = Math.max(0, source.indexOf(id));
     if (record.tests === 0 && record.gaps === 0) add('requirement-uncovered', offset, `Requirement ${id} has no test or gap`);
     if (record.tests > 0 && record.gaps > 0) add('requirement-test-and-gap', offset, `Requirement ${id} has both a test and a gap`);
+    if (record.tests > 0 && disputed.includes(id)) add('requirement-disputed', offset, `Requirement ${id} is disputed; make it a gap until its question is answered`);
   }
 
   for (const [name, value] of Object.entries(secrets)) {
@@ -97,6 +98,15 @@ export function checkSpec(source, { requirements = [], secrets = {} } = {}) {
   return { violations, warnings };
 }
 
+export function disputeProblem(specFile, requirements) {
+  const disputed = requirements.filter((item) => item.dispute).map((item) => item.id);
+  if (disputed.length && disputed.length === requirements.length) return `Every requirement is disputed (${disputed.join(', ')}); answer the open questions before a red run`;
+  if (!disputed.length || !existsSync(specFile)) return null;
+  const { violations } = checkSpec(readFileSync(specFile, 'utf8'), { requirements: requirements.map((item) => item.id), disputed });
+  const tested = disputed.filter((id) => violations.some((item) => item.rule === 'requirement-disputed' && item.message.startsWith(`Requirement ${id} `)));
+  return tested.length ? `These disputed requirements have a test: ${tested.join(', ')}; make each a gap until its question is answered` : null;
+}
+
 export async function main(argv = process.argv.slice(2), env = process.env) {
   try {
     const specPath = argv[0];
@@ -109,7 +119,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     const requirements = Array.isArray(requirementsData) ? requirementsData : requirementsData.requirements;
     if (!Array.isArray(requirements) || requirements.some((item) => !item || typeof item.id !== 'string')) throw new Error('Requirements file must contain requirement ids');
     const secrets = requiredSecrets(cwd, profile, env);
-    const result = checkSpec(readFileSync(resolve(cwd, specPath), 'utf8'), { requirements: requirements.map((item) => item.id), secrets });
+    const result = checkSpec(readFileSync(resolve(cwd, specPath), 'utf8'), { requirements: requirements.map((item) => item.id), secrets, disputed: requirements.filter((item) => item.dispute).map((item) => item.id) });
     process.stdout.write(`${JSON.stringify({ ok: result.violations.length === 0, ...result })}\n`);
     if (result.violations.length) process.exitCode = 1;
   } catch (error) {

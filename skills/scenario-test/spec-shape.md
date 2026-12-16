@@ -7,7 +7,7 @@ Import Playwright's `test` function using the name `test`. Keep the spec an ordi
 3. Put every assertion for a ticket's expected result in a literal `expect` inside `test.step('expected: <one line>', ...)`. Do not hide the assertion in a helper.
 4. Before an `expected:` step, assert outside it that the test is on the right page and looking at the record it created or selected. If the record's presence or absence is itself required, assert it inside the `expected:` step.
 5. For a feature, put each UI action that does not exist yet inside `test.step('new: <one line>', ...)`.
-6. Make a requirement that cannot be automated its own skipped test with a requirement annotation and a gap annotation. The gap test covers that requirement only.
+6. Make a requirement that cannot be automated its own skipped test with a requirement annotation and a gap annotation. The gap test covers that requirement only. A requirement with a `dispute` in the brief is always such a gap, with gap description `disputed: <question>`, until a person answers the question; see the second example below.
 7. Write a role and name locator only after reading that page's accessibility tree (the probe's `snapshot` or the browser tool's tree), and copy the role and name from the tree. A dialog with no name in the tree is found by its text: `page.getByRole('dialog').filter({ hasText: '<text the dialog shows>' })`.
 
 A complete example:
@@ -24,6 +24,12 @@ test('cart total after removing a line', { tag: '@PROJ-1234', annotation: [{ typ
 });
 
 test.fixme('R2: receipt arrives by email', { annotation: [{ type: 'requirement', description: 'R2' }, { type: 'gap', description: 'mailbox is not available to the test' }] }, async () => {});
+```
+
+A disputed requirement, written as a gap until its question is answered:
+
+```ts
+test.fixme('R3: voucher field for guests', { annotation: [{ type: 'requirement', description: 'R3' }, { type: 'gap', description: 'disputed: A: hidden for guests or B: shown but disabled?' }] }, async () => {});
 ```
 
 ## Arranging a state
@@ -54,4 +60,4 @@ test('sold out product cannot be added', { annotation: [{ type: 'requirement', d
 
 ## What check-spec enforces
 
-`node "${CLAUDE_PLUGIN_ROOT}/scripts/check-spec.mjs" <spec-path> --requirements <requirements.json>` checks structure. It blocks `test.only`, `test.skip`, `test.fixme` except for the empty annotated gap form above, uncovered or doubly covered requirements, unknown requirement IDs, tests without an `expected:` step, expected steps without an `expect`, snapshot assertions, a `simulated` annotation without a description, and a literal matching a value of a required environment variable. It warns about e-mail addresses and about a test that calls `page.route` or `context.route` without a `simulated` annotation. Review warnings as well as violations. A structurally valid assertion can still test nothing meaningful, so inspect each assertion line.
+`node "${CLAUDE_PLUGIN_ROOT}/scripts/check-spec.mjs" <spec-path> --requirements <requirements.json>` checks structure. It blocks `test.only`, `test.skip`, `test.fixme` except for the empty annotated gap form above, uncovered or doubly covered requirements, a test on a disputed requirement (`requirement-disputed`; the ids come from the `dispute` fields in the requirements file), unknown requirement IDs, tests without an `expected:` step, expected steps without an `expect`, snapshot assertions, a `simulated` annotation without a description, and a literal matching a value of a required environment variable. It warns about e-mail addresses and about a test that calls `page.route` or `context.route` without a `simulated` annotation. Review warnings as well as violations. A structurally valid assertion can still test nothing meaningful, so inspect each assertion line.

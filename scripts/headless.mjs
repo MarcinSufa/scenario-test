@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { evidenceDir, homeDir, loadProfile, requiredSecrets, specNameOf } from './lib/context.mjs';
 import { assertEvidenceSpec, prBlock, readEvidence, readRequirements } from './lib/evidence.mjs';
+import { formatComments } from './lib/comments.mjs';
 import { exitCodeOf, outcomeOf } from './lib/outcome.mjs';
 import { maskCredentials, maskDeep } from './lib/privacy.mjs';
 import { uncommittedIn, takeSnapshot } from './lib/snapshot.mjs';
@@ -18,8 +19,8 @@ function githubIssueText(dump, issueNumber, secrets = {}) {
   if (!issue || typeof issue !== 'object') issue = { body: dump };
   const number = String(issueNumber ?? issue.number ?? '').replace(/^#/, '');
   if (!/^[1-9]\d*$/.test(number)) throw new Error('The GitHub issue has no number; pass it with --github-issue-number <n>');
-  const comments = (Array.isArray(issue.comments) ? issue.comments : []).slice(-5).map((comment) => `${comment.author?.login ?? 'unknown'}: ${comment.body}`);
-  const text = [issue.title, issue.body, ...(comments.length ? ['Comments (last five):', ...comments] : [])].map((part) => (part ?? '').trim()).filter(Boolean).join('\n\n');
+  const comments = (Array.isArray(issue.comments) ? issue.comments : []).map((comment) => ({ author: comment?.author?.login ?? 'unknown', created: comment?.createdAt, body: comment?.body ?? '' }));
+  const text = [issue.title, issue.body, formatComments(comments)].map((part) => (part ?? '').trim()).filter(Boolean).join('\n\n');
   if (!text) throw new Error('The GitHub issue file is empty');
   const { text: safe, masked } = maskCredentials(text, secrets);
   return `GitHub issue GH-${number}: ${safe}\n\nmasked: ${masked}`;
@@ -43,7 +44,7 @@ export function claudeArgs(prompt, pluginRoot) {
   return [
     '-p', '--plugin-dir', pluginRoot,
     '--append-system-prompt', 'This run is non-interactive: nobody will answer a question. Follow the skill\'s rules for a non-interactive run and finish with the report.',
-    '--allowedTools', 'Bash', 'Read', 'Write', 'Edit', 'Glob', 'Grep', 'Skill',
+    '--allowedTools', 'Bash', 'Read', 'Write', 'Edit', 'Glob', 'Grep', 'Skill', 'Agent',
     '--disallowedTools', ...DENIED,
     '--output-format', 'stream-json', '--verbose',
     prompt,
@@ -160,6 +161,8 @@ function summaryOf({ cwd, env, profile, session, run: { dir, brief, evidence }, 
     openConfirmations: mask(result.openConfirmations),
     failure: mask(result.failure),
     next: mask(result.next),
+    assumptions: mask(result.assumptions),
+    questions: mask(result.questions),
   };
 }
 
