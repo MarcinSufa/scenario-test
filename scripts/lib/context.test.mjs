@@ -1,15 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import {
   assertSafeRelativePath,
   environmentOf,
   evidenceDir,
   homeDir,
   loadProfile,
+  playwrightCwd,
   readEnvFile,
   repoSlug,
   slugOfUrl,
@@ -17,6 +18,7 @@ import {
   validateProfile,
   withDashboardLock,
   withSpecLock,
+  workDirProblem,
 } from './context.mjs';
 import * as contextExports from './context.mjs';
 
@@ -302,5 +304,26 @@ test('a dashboard lock that stays taken names the dashboard, not the evidence', 
     await assert.rejects(withDashboardLock(dashboard, () => {}, { waitMs: 50 }), (error) => error.message.startsWith('The dashboard is locked by pid ') && !/Evidence/.test(error.message));
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('workDir accepts a relative subfolder inside the repository and resolves the Playwright working directory', () => {
+  assert.deepEqual(validateProfile({ ...profile, workDir: 'ui/web-e2e' }), []);
+  assert.equal(playwrightCwd('/repo', profile), '/repo');
+  assert.equal(playwrightCwd('/repo', { ...profile, workDir: 'ui/web-e2e' }), resolve('/repo', 'ui/web-e2e'));
+  for (const workDir of ['', '.', '../outside', '/abs/path', 'ui\\web-e2e']) {
+    assert.match(validateProfile({ ...profile, workDir }).join('; '), /workDir must be a relative path inside the repository/, String(workDir));
+  }
+  const repo = mkdtempSync(join(tmpdir(), 'scenario-test-wd-repo-'));
+  const outside = mkdtempSync(join(tmpdir(), 'scenario-test-wd-out-'));
+  try {
+    mkdirSync(join(repo, 'web-e2e'));
+    symlinkSync(outside, join(repo, 'linked-e2e'), 'junction');
+    assert.equal(workDirProblem(repo, { ...profile, workDir: 'web-e2e' }), null);
+    assert.match(workDirProblem(repo, { ...profile, workDir: 'missing-e2e' }), /is not a directory/);
+    assert.match(workDirProblem(repo, { ...profile, workDir: 'linked-e2e' }), /outside the repository/);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
   }
 });

@@ -7,7 +7,7 @@ import { request as httpsRequest } from 'node:https';
 import { connect } from 'node:net';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { environmentOf, homeDir, loadProfile, readEnvFile, repoSlug, assertSafeRelativePath } from './lib/context.mjs';
+import { environmentOf, homeDir, loadProfile, readEnvFile, repoSlug, assertSafeRelativePath, workDirProblem } from './lib/context.mjs';
 import { recordStage } from './lib/outcome.mjs';
 
 export const PROBE_MARKER = '// scenario-test probe: written and deleted by the plugin';
@@ -142,6 +142,8 @@ function removeLeftoverProbe(cwd, profile, env) {
 
 export async function preflight({ cwd, profile, environment, env = process.env }) {
   const selectedEnvironment = environmentOf(profile, environment);
+  const workDirError = workDirProblem(cwd, profile);
+  const workDirMissing = Boolean(workDirError);
   const envFile = profile.envFile ? assertSafeRelativePath(profile.envFile) : null;
   const storageState = profile.storageState ? assertSafeRelativePath(profile.storageState) : null;
   const envFilePath = envFile ? join(cwd, envFile) : null;
@@ -157,8 +159,8 @@ export async function preflight({ cwd, profile, environment, env = process.env }
     ? { checked: false, status: null, error: null }
     : await checkBaseUrl(selectedEnvironment.baseUrl);
   const otherServer = await foreignServer(cwd, selectedEnvironment.baseUrl);
-  const ok = missing.length === 0 && notIgnored.length === 0 && !paths.probePathTaken && (!baseUrl.checked || baseUrl.status !== null) && !otherServer;
-  return { ok, missing, envFileMissing, notIgnored, baseUrl, foreignServer: otherServer, ...paths };
+  const ok = !workDirMissing && missing.length === 0 && notIgnored.length === 0 && !paths.probePathTaken && (!baseUrl.checked || baseUrl.status !== null) && !otherServer;
+  return { ok, workDirMissing, missing, envFileMissing, notIgnored, baseUrl, foreignServer: otherServer, ...paths };
 }
 
 async function main() {

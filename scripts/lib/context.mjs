@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, extname, join, resolve } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { BRAND_FILES } from './branding.mjs';
 
 export function homeDir(env = process.env) {
@@ -45,6 +45,13 @@ export function validateProfile(value) {
   if (typeof value.probePath !== 'string' || !value.probePath) problems.push('probePath must be a non-empty string');
   if (typeof value.runCommand !== 'string' || !value.runCommand.includes('{spec}')) problems.push('runCommand must contain {spec}');
   else if (choosesConfig(value.runCommand)) problems.push('runCommand must not set --config or -c, because the plugin passes its own; name the config file in configFiles instead');
+  if (value.workDir !== undefined) {
+    try {
+      assertSafeRelativePath(value.workDir);
+    } catch {
+      problems.push('workDir must be a relative path inside the repository');
+    }
+  }
   if (!Array.isArray(value.configFiles) || value.configFiles.some((file) => typeof file !== 'string')) problems.push('configFiles must be an array of paths');
   if (!value.environments || typeof value.environments !== 'object' || Array.isArray(value.environments) || Object.keys(value.environments).length === 0) {
     problems.push('environments must contain at least one environment');
@@ -255,6 +262,19 @@ export function evidenceDir(cwd, specName, env = process.env) {
   const path = join(homeDir(env), 'evidence', repoSlug(cwd), specName);
   mkdirSync(path, { recursive: true });
   return path;
+}
+
+export function playwrightCwd(cwd, profile) {
+  return profile?.workDir ? resolve(cwd, assertSafeRelativePath(profile.workDir)) : cwd;
+}
+
+export function workDirProblem(cwd, profile) {
+  if (!profile?.workDir) return null;
+  const dir = playwrightCwd(cwd, profile);
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) return `workDir ${profile.workDir} is not a directory`;
+  const rel = relative(realpathSync(cwd), realpathSync(dir));
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) return `workDir ${profile.workDir} points outside the repository`;
+  return null;
 }
 
 export function assertSafeRelativePath(path) {

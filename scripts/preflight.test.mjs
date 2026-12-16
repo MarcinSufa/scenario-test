@@ -147,3 +147,18 @@ test('a dev server started from this checkout passes preflight', async () => {
     rmSync(join(fx.dir, 'node_modules'), { recursive: true, force: true });
   }
 });
+
+test('a missing workDir stops preflight and an existing subfolder passes', async () => {
+  writeFileSync(gitignore(), '.env.fixture\n', 'utf8');
+  const missing = await preflight({ cwd: fx.dir, profile: setProfile({ workDir: 'ui/web-e2e' }), environment: 'local', env: fx.env });
+  assert.equal(missing.ok, false);
+  assert.equal(missing.workDirMissing, true);
+  mkdirSync(join(fx.dir, 'ui', 'web-e2e'), { recursive: true });
+  try {
+    const present = await preflight({ cwd: fx.dir, profile: setProfile({ workDir: 'ui/web-e2e' }), environment: 'local', env: fx.env });
+    assert.equal(present.workDirMissing, false);
+    assert.equal(present.ok, true);
+  } finally {
+    rmSync(join(fx.dir, 'ui'), { recursive: true, force: true });
+  }
+});

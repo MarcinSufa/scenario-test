@@ -23,6 +23,7 @@ export default class DashboardReporter implements Reporter {
   private suite?: Suite;
   private readonly results = new Map<string, TestResult>();
   private helperProjects = new Set<string>();
+  private targetSpec?: string;
   private requirements = new Map<string, Requirement>();
   private readonly shrinkVideo = videoShrinker();
 
@@ -38,6 +39,7 @@ export default class DashboardReporter implements Reporter {
     this.configDir = config.configFile ? path.dirname(config.configFile) : config.rootDir;
     this.suite = suite;
     this.helperProjects = new Set(config.projects.flatMap((p) => [...p.dependencies, ...(p.teardown ? [p.teardown] : [])]));
+    this.targetSpec = process.env.SCENARIO_TEST_SPEC_FILE ? path.resolve(process.env.SCENARIO_TEST_SPEC_FILE) : undefined;
     this.requirements = readRequirements(process.env.SCENARIO_TEST_REQUIREMENTS_FILE);
   }
 
@@ -79,7 +81,9 @@ export default class DashboardReporter implements Reporter {
   }
 
   // Setup, seed and teardown tests only get a card when they fail, since then they explain why the real tests did not run.
+  // Tests from the target spec file itself are never hidden, even when their project appears in another project's dependencies.
   private isQuietHelper(test: TestCase): boolean {
+    if (this.targetSpec && samePath(test.location.file, this.targetSpec)) return false;
     const status = this.results.get(test.id)?.status;
     return this.helperProjects.has(test.parent.project()?.name ?? '') && (status === 'passed' || status === 'skipped');
   }
@@ -377,6 +381,12 @@ function titleOf(test: TestCase): string {
 
 function toPosix(p: string): string {
   return p.split(path.sep).join('/');
+}
+
+function samePath(a: string, b: string): boolean {
+  const first = path.resolve(a);
+  const second = path.resolve(b);
+  return process.platform === 'win32' ? first.toLowerCase() === second.toLowerCase() : first === second;
 }
 
 function sanitize(name: string): string {

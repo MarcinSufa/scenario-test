@@ -3,7 +3,7 @@ import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFi
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveBrand } from './branding.mjs';
-import { environmentOf, assertSafeRelativePath, requiredSecrets } from './context.mjs';
+import { environmentOf, assertSafeRelativePath, playwrightCwd, requiredSecrets, workDirProblem } from './context.mjs';
 import { JIRA_ENV_NAMES } from './privacy.mjs';
 
 export function timestamp(date) {
@@ -38,13 +38,12 @@ function escapePathForRegex(path) {
   return path.replaceAll('\\', '/').split('/').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\\\/]');
 }
 
-export function specFilterPattern(cwd, spec, testDir) {
+export function specFilterPattern(cwd, spec, testDir, runCwd = cwd) {
   const absolute = resolve(cwd, spec);
   const paths = new Set([spec, absolute]);
-  if (testDir) {
-    const root = resolve(cwd, testDir);
-    const fromTestDir = relative(root, absolute);
-    if (fromTestDir !== '..' && !fromTestDir.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) && !isAbsolute(fromTestDir)) paths.add(fromTestDir);
+  for (const base of [testDir && resolve(cwd, testDir), runCwd !== cwd && runCwd].filter(Boolean)) {
+    const rel = relative(base, absolute);
+    if (rel !== '..' && !rel.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) && !isAbsolute(rel)) paths.add(rel);
   }
   return `^(?:${[...paths].map(escapePathForRegex).join('|')})$`;
 }
@@ -60,14 +59,44 @@ function isCommonJs(configPath) {
 }
 
 // Setup and teardown projects stay unrecorded: their pages sign in and a video would show the credentials.
-function generatedConfigSource(configPath, skipSetup) {
+// A normal test project listed in another project's dependencies (for example a read project before a write project)
+// still records video when it is the project running the target spec.
+function generatedConfigSource(configPath, skipSetup, targetSpec) {
   const commonJs = isCommonJs(configPath);
   const specifier = JSON.stringify(`./${basename(configPath)}`);
   // Playwright also accepts import syntax in a .js config of a CommonJS package; require then returns it under default.
-  const load = commonJs ? `const loaded = require(${specifier});\nconst base = loaded.default ?? loaded;` : `import base from ${specifier};`;
+  const load = commonJs
+    ? `const _path = require('node:path');\nconst loaded = require(${specifier});\nconst base = loaded.default ?? loaded;`
+    : `import _path from 'node:path';\nimport base from ${specifier};`;
   return `${load}
 
 const { projects = [], ...rest } = base;
+const _configDir = ${JSON.stringify(dirname(configPath))};
+const _target = ${JSON.stringify(targetSpec ?? '')};
+const _isSetupFile = /(?:^|[./_-])(?:setup|teardown)\\.[cm]?[jt]sx?$/i.test(_target);
+const _isSetupProject = (name) => /(?:^|[^a-z])(?:setup|teardown|auth|login|seed)(?:[^a-z]|$)/i.test(String(name || ''));
+const _globToRegExp = (pattern) => {
+  let out = '^';
+  for (let i = 0; i < pattern.length; i += 1) {
+    if (pattern.startsWith('**/', i)) { out += '(?:.*/)?'; i += 2; }
+    else if (pattern.startsWith('**', i)) { out += '.*'; i += 1; }
+    else if (pattern[i] === '*') out += '[^/]*';
+    else if (pattern[i] === '?') out += '[^/]';
+    else out += pattern[i].replace(/[.+^\${}()|[\\]\\\\]/g, '\\\\$&');
+  }
+  return new RegExp(out + '$');
+};
+const _matchesAny = (patterns, rel, full) => {
+  const list = Array.isArray(patterns) ? patterns : [patterns];
+  const baseName = _path.basename(rel);
+  return list.some((pat) => {
+    if (pat instanceof RegExp) return pat.test(full) || pat.test(rel);
+    const s = String(pat).replaceAll('\\\\', '/');
+    const rx = _globToRegExp(s);
+    return s.includes('/') ? rx.test(rel) : rx.test(baseName) || rx.test(rel);
+  });
+};
+const teardowns = new Set(projects.map((p) => p.teardown).filter(Boolean));
 const helpers = new Set(projects.flatMap((p) => [...(p.dependencies ?? []), ...(p.teardown ? [p.teardown] : [])]));
 const skipped = new Map(projects.filter((p) => ${JSON.stringify(skipSetup)}.includes(p.name)).map((p) => [p.name, p.dependencies ?? []]));
 const withoutSkipped = (names, seen = new Set()) => [...new Set(names.flatMap((name) => {
@@ -76,7 +105,19 @@ const withoutSkipped = (names, seen = new Set()) => [...new Set(names.flatMap((n
   seen.add(name);
   return withoutSkipped(skipped.get(name), seen);
 }))];
-const withVideo = (p) => (helpers.has(p.name) ? p : { ...p, use: { ...p.use, video: 'on' } });
+const _runsTarget = (p) => {
+  if (!_target || _isSetupFile || _isSetupProject(p.name) || teardowns.has(p.name) || skipped.has(p.name)) return false;
+  const dir = _path.resolve(_configDir, p.testDir ?? rest.testDir ?? '.');
+  const rel = _path.relative(dir, _target).replaceAll('\\\\', '/');
+  if (!rel || rel.startsWith('..') || _path.isAbsolute(rel)) return false;
+  const full = _target.replaceAll('\\\\', '/');
+  const match = p.testMatch ?? rest.testMatch ?? /.*\\.(?:spec|test)\\.[cm]?[jt]sx?$/;
+  if (!_matchesAny(match, rel, full)) return false;
+  const ignore = p.testIgnore ?? rest.testIgnore;
+  if (ignore && _matchesAny(ignore, rel, full)) return false;
+  return true;
+};
+const withVideo = (p) => (helpers.has(p.name) && !_runsTarget(p) ? p : { ...p, use: { ...p.use, video: 'on' } });
 
 ${commonJs ? 'module.exports =' : 'export default'} projects.length
   ? { ...rest, projects: projects.map((p) => withVideo({ ...p, dependencies: withoutSkipped(p.dependencies ?? []) })) }
@@ -97,9 +138,16 @@ export async function runPlaywright({ cwd, profile, environment, spec, outDir, l
     return { started: false, exitCode: null, reportFile, logFile, dashboardFile, problem: 'A report, log or dashboard already exists for this run' };
   }
 
+  const wdProblem = workDirProblem(cwd, profile);
+  if (wdProblem) {
+    return { started: false, exitCode: null, reportFile, logFile, dashboardFile, problem: wdProblem };
+  }
+  const runCwd = playwrightCwd(cwd, profile);
+
+  const targetSpec = resolve(cwd, safeSpec);
   const artifactsDir = resolve(outDir, `${fileBase}-artifacts`);
   const reporterPath = fileURLToPath(new URL('../../reporter/dashboard-reporter.ts', import.meta.url));
-  const specPattern = specFilterPattern(cwd, safeSpec, profile.testDir);
+  const specPattern = specFilterPattern(cwd, safeSpec, profile.testDir, runCwd);
   const baseConfig = profile.configFiles?.[0] ? resolve(cwd, profile.configFiles[0]) : null;
   const videoConfig = baseConfig ? join(dirname(baseConfig), `.scenario-test-${fileBase}.config${extname(baseConfig)}`) : null;
   const configFlag = videoConfig ? ` --config="${videoConfig}"` : '';
@@ -114,14 +162,15 @@ export async function runPlaywright({ cwd, profile, environment, spec, outDir, l
     SCENARIO_TEST_DASHBOARD_BRAND: JSON.stringify(resolveBrand(cwd, profile.dashboard)),
     SCENARIO_TEST_MASK_VALUES: JSON.stringify(Object.values(requiredSecrets(cwd, profile, env)).filter(Boolean)),
     SCENARIO_TEST_TEST_DATA_ONLY: selectedEnvironment.testDataOnly ? '1' : '0',
+    SCENARIO_TEST_SPEC_FILE: targetSpec,
   };
   if (profile.baseUrlVar) childEnv[profile.baseUrlVar] = selectedEnvironment.baseUrl;
   const jiraNames = new Set(JIRA_ENV_NAMES.map((name) => name.toUpperCase()));
   for (const name of Object.keys(childEnv)) if (jiraNames.has(name.toUpperCase())) delete childEnv[name];
 
-  if (videoConfig) writeFileSync(videoConfig, generatedConfigSource(baseConfig, skipSetup), { flag: 'wx' });
+  if (videoConfig) writeFileSync(videoConfig, generatedConfigSource(baseConfig, skipSetup, targetSpec), { flag: 'wx' });
   try {
-    return await spawnRun({ command, cwd, childEnv, logFile, reportFile, dashboardFile });
+    return await spawnRun({ command, cwd: runCwd, childEnv, logFile, reportFile, dashboardFile });
   } finally {
     if (videoConfig) rmSync(videoConfig, { force: true });
   }
