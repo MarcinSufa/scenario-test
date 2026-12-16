@@ -1,0 +1,40 @@
+name: pr-artifact check (do not merge)
+on: pull_request
+env:
+  SCENARIO_TEST_REF: feat/pr-artifact-report
+jobs:
+  agent:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      dashboard: ${{ steps.up.outputs.dashboard }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: scenario-test-dashboard-folder
+          path: test-dashboard
+      - id: up
+        run: echo "dashboard=true" >> "$GITHUB_OUTPUT"
+  publish-report:
+    needs: agent
+    if: needs.agent.outputs.dashboard == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: MarcinSufa/scenario-test
+          ref: ${{ env.SCENARIO_TEST_REF }}
+          path: plugin
+      - uses: actions/download-artifact@v8
+        with:
+          name: scenario-test-dashboard-folder
+          path: dashboard
+      - run: node plugin/scripts/pr-artifact.mjs dashboard --repo "$GITHUB_REPOSITORY" --pr "$PR" --name actions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
