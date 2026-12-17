@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { after, test } from 'node:test';
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { copyFixture } from './__fixtures__/copy-fixture.mjs';
 import { evidenceDir } from './lib/context.mjs';
-import { probe, readLastProbe } from './probe.mjs';
+import { probe, readLastProbe, typedRoute } from './probe.mjs';
 
 const fx = copyFixture();
 after(() => fx.cleanup());
@@ -163,4 +164,32 @@ export default defineConfig({ testDir: './tests', use: { baseURL: process.env.FI
   } finally {
     old.cleanup();
   }
+});
+
+test('a route that is not a Windows path stays as typed', () => {
+  const neverCalled = () => assert.fail('nothing to restore');
+  for (const route of ['cart', '/cart', '/', '/cart?next=/a', 'http://127.0.0.1:9/cart']) assert.equal(typedRoute(route, neverCalled), route);
+});
+
+test('a route that cannot be restored is refused with a way out', () => {
+  const missing = () => { throw new Error('spawn cygpath ENOENT'); };
+  for (const restore of [missing, (path) => path, () => '']) {
+    assert.throws(() => typedRoute('C:/Program Files/Git/cart', restore), /"C:\/Program Files\/Git\/cart" is a Windows path.*without the leading slash/);
+  }
+});
+
+test('the command refuses a Windows path as a route before it runs anything', () => {
+  const run = spawnSync(process.execPath, [resolve(import.meta.dirname, 'probe.mjs'), '--env', 'local', '--route', 'C:/Program Files/Git/cart'], { cwd: fx.dir, env: { ...fx.env, PATH: dirname(process.execPath) }, encoding: 'utf8' });
+  assert.equal(run.status, 1);
+  assert.match(JSON.parse(run.stderr).error, /is a Windows path/);
+});
+
+test('a route typed in Git Bash is the one that is opened', { skip: process.platform !== 'win32' }, () => {
+  const bash = resolve(execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim(), '../../../bin/bash.exe');
+  const script = "import { typedRoute } from './scripts/probe.mjs'; console.log(JSON.stringify(process.argv.slice(1).map((route) => [route, typedRoute(route)])));";
+  const routes = ['/cart', '/', '/#/cart', '/c/items', '/a b', '/żółw'];
+  const command = `node --input-type=module -e "$SCRIPT" -- ${routes.map((route) => `'${route}'`).join(' ')}`;
+  const pairs = JSON.parse(execFileSync(bash, ['-c', command], { cwd: resolve(import.meta.dirname, '..'), env: { ...process.env, SCRIPT: script }, encoding: 'utf8' }));
+  assert.match(pairs[0][0], /^[A-Z]:\/.*\/cart$/, 'Git Bash rewrites the argument, otherwise this test proves nothing');
+  assert.deepEqual(pairs.map(([, route]) => route), routes);
 });
