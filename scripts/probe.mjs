@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -45,6 +46,19 @@ export function readProbeRecord(path) {
 
 export function readLastProbe(cwd, environment, env = process.env) {
   try { return readProbeRecord(lastProbePath(cwd, environment, env)); } catch { return null; }
+}
+
+function cygpath(path) {
+  return execFileSync('cygpath', ['-u', path], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).replace(/\r?\n$/, '');
+}
+
+// Git Bash on Windows rewrites an argument such as /cart to C:/Program Files/Git/cart before node sees it.
+export function typedRoute(route, restore = cygpath) {
+  if (!/^[A-Za-z]:[\\/]/.test(route)) return route;
+  let typed = '';
+  try { typed = restore(route); } catch {}
+  if (!typed.startsWith('/')) throw new Error(`The route "${route}" is a Windows path, not a page. Pass it without the leading slash, for example --route cart`);
+  return typed;
 }
 
 export async function probe({ cwd, profile, environment, route = null, withSetup = [], env = process.env, extraEnv = {} }) {
@@ -170,7 +184,7 @@ async function main() {
   const withSetup = [];
   for (let index = 0; index < args.length; index += 1) {
     if (args[index] === '--env' && args[index + 1]) environment = args[++index];
-    else if (args[index] === '--route' && args[index + 1]) route = args[++index];
+    else if (args[index] === '--route' && args[index + 1]) route = typedRoute(args[++index]);
     else if (args[index] === '--with-setup' && args[index + 1]) withSetup.push(args[++index]);
     else throw new Error(`Unknown argument: ${args[index]}`);
   }
