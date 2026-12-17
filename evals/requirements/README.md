@@ -18,11 +18,53 @@ Six made-up tickets for an invented shop, in `tickets/`. Each holds the ticket s
 - **Dropped quotes**: findings `check-disputes.mjs` dropped because a quote was not in the ticket or file, was too short, or both quotes were one place.
 - **Assumptions**: fewer recorded assumptions than `expected.assumptions` (1 for `newer-comment-overrides`).
 
-A full measurement is 6 tickets x 3 repeats = 18 paid model runs. Nobody has run it yet, so there are no results.
+A full measurement is 6 tickets x 3 repeats = 18 paid model runs.
 
-`scripts/evals-requirements.test.mjs` runs free in `npm test`: it checks the file shape and that the reference findings give exactly the expected disputes and drop nothing. It runs no model.
+`scripts/evals-requirements.test.mjs` runs free in `npm test`: it checks the file shape and that the reference findings give exactly the expected disputes and drop nothing. It runs no model. `scripts/evals-requirements-run.test.mjs` tests the runner below with a fake `claude`.
+
+## Results
+
+2026-12-17, `claude-opus-5-5`, Claude Code 2.1.341, 18 runs, all `ok`:
+
+| Ticket | Missed | Invented |
+| --- | --- | --- |
+| `unresolved-contradiction` | 0 of 3 | 0 |
+| `newer-comment-overrides` | nothing to find | 0 |
+| `clash-between-requirements` | 1 of 6 | 0 |
+| `vague-oracle` | 0 of 6 | 0 |
+| `clean-control` | nothing to find | 0 |
+| `opposite-of-existing-test` | 0 of 3 | 0 |
+| Total | 1 of 18 | 0 |
+
+No quote was dropped. A run cost $0.02 to $0.05 and took 4 to 8 seconds; all 18 cost $0.45.
+
+The miss: two acceptance criteria contradict each other, and one run of three reported the contradiction for R2 only. R1 would then be asserted although it is the other side of the same contradiction.
+
+16 of 18 answers came inside a json code fence although the agent is told to return only the JSON. The runner removes the fence.
+
+Three runs per short invented ticket show no more than that: they do not predict how often a long real ticket is judged correctly.
+
+## Running it
+
+```sh
+node evals/requirements/run.mjs [--tickets a,b] [--repeats 3] [--model claude-opus-5-5] [--budget-usd 1] [--out <dir>] [--paid]
+```
+
+Without `--paid` it only prints the plan: the tickets, the repeats, how many runs are still to do (with `--out`, runs whose newest result there is `ok` or `invalid` are left out; `failed` ones count as still to do), the model and the cost ceiling, runs x `--budget-usd`. It starts nothing and writes nothing. `--paid` needs `--out`. `--model` takes the full model id, because each run checks that the session reports that model.
+
+Each run gets a new git repository in the temporary folder holding the ticket's `files`, and starts `claude -p` with this plugin, `--agent scenario-test:requirements-challenger`, project and local settings only, no MCP servers and `--max-budget-usd`. The prompt is what step 3 below pastes: the sections as `<label>:` and text, the requirements as `R1: <text>`, and `testDir: tests`. The answer is checked by `check-disputes.mjs` in that repository. A `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.claude/CLAUDE.md` or `.claude/rules` in a folder above the real path of the temporary folder would be read by `claude` and change the result (a temporary folder under the home folder picks up `~/.claude/CLAUDE.md`), so the runner refuses to start; point `TEMP` (Windows) or `TMPDIR` elsewhere. Inherited `GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE` are removed for git, `check-disputes.mjs` and `claude`.
+
+Each run ends as `ok` (scored), `invalid` (the session finished but the answer is not JSON or `check-disputes.mjs` refused it; counted apart, never as missed) or `failed` (no result, an error result, an exit other than 0, another plugin, model or tool set than Read, Grep and Glob in the session, `referenceFindings` in the stream, which means the session read the expected answers, or 10 minutes passed; not scored, but a cost the stream reported is kept). `<out>/results.jsonl` gets one line per run as it ends, `<out>/<ticket>-<repeat>.jsonl` the raw stream, and `<out>/report.md` the table, also printed, with the number of attempts whose cost is not known. The runner refuses to start when `results.jsonl` cannot be written; a raw stream that cannot be written is only logged. Two failed runs in a row stop the batch. The exit code is 0 when every run is `ok` or `invalid`; bad scores are a result, not an error.
+
+To resume, run the same command again: `ok` and `invalid` runs are kept, `failed` ones run again, and the newest line of a run counts. It refuses to resume when a stored line has another model, agent file or ticket file. Run one batch per `--out` folder at a time: two at once would both start the same runs.
+
+The raw streams hold local paths: do not commit them.
+
+The runner starts the agent as the session itself, with no main skill in between. It does not cover how the skill hands the ticket to the agent, nor the assumptions, which the skill records.
 
 ## One run by hand
+
+This goes through a main session that hands the ticket to the agent, which the runner skips.
 
 1. Pick a ticket file and create an empty git repository holding its `files`, committed.
 2. In that repository start Claude Code with the plugin: `claude --plugin-dir <plugin root>`.
