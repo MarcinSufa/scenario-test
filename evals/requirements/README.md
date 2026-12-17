@@ -24,23 +24,23 @@ A full measurement is 6 tickets x 3 repeats = 18 paid model runs.
 
 ## Results
 
-2026-12-17, `claude-opus-5-5`, Claude Code 2.1.341, 18 runs, all `ok`:
+2026-12-17, `claude-opus-5-5`, Claude Code 2.1.341, two measurements of 18 runs, all `ok`. Between them the agent got one more sentence: "When two requirements contradict each other, report both: one finding for each."
 
-| Ticket | Missed | Invented |
+| Ticket | Missed before | Missed after |
 | --- | --- | --- |
-| `unresolved-contradiction` | 0 of 3 | 0 |
-| `newer-comment-overrides` | nothing to find | 0 |
-| `clash-between-requirements` | 1 of 6 | 0 |
-| `vague-oracle` | 0 of 6 | 0 |
-| `clean-control` | nothing to find | 0 |
-| `opposite-of-existing-test` | 0 of 3 | 0 |
-| Total | 1 of 18 | 0 |
+| `unresolved-contradiction` | 0 of 3 | 0 of 3 |
+| `newer-comment-overrides` | nothing to find | nothing to find |
+| `clash-between-requirements` | 1 of 6 | 0 of 6 |
+| `vague-oracle` | 0 of 6 | 0 of 6 |
+| `clean-control` | nothing to find | nothing to find |
+| `opposite-of-existing-test` | 0 of 3 | 0 of 3 |
+| Total | 1 of 18 | 0 of 18 |
 
-No quote was dropped. A run cost $0.02 to $0.05 and took 4 to 8 seconds; all 18 cost $0.45.
+Both times no dispute was invented and no quote was dropped. A run cost $0.02 to $0.05 and took 4 to 8 seconds; the two measurements cost $0.45 and $0.38.
 
-The miss: two acceptance criteria contradict each other, and one run of three reported the contradiction for R2 only. R1 would then be asserted although it is the other side of the same contradiction.
+The miss: two acceptance criteria contradict each other, and one run of three reported the contradiction for R2 only, so R1 would have been asserted. One miss before and none after is too few to prove that the sentence fixed it.
 
-16 of 18 answers came inside a json code fence although the agent is told to return only the JSON. The runner removes the fence.
+In each measurement 16 of 18 answers came inside a json code fence although the agent is told to return only the JSON. The runner removes the fence.
 
 Three runs per short invented ticket show no more than that: they do not predict how often a long real ticket is judged correctly.
 
