@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copyFixture } from './__fixtures__/copy-fixture.mjs';
@@ -61,10 +61,12 @@ function cli(script, args = [], extraEnv = {}) {
   return spawnSync(process.execPath, [script, ...args], { cwd: fx.dir, env: { ...fx.env, ...extraEnv }, encoding: 'utf8' });
 }
 
-async function prepareRed() {
+const withDisputedR3 = { ...requirements, requirements: requirements.requirements.map((item) => item.id === 'R3' ? { ...item, dispute: { question: 'Show the discount line or not?', sources: ['Description'] } } : item) };
+
+async function prepareRed(brief = requirements) {
   rmSync(evidencePath, { recursive: true, force: true });
   mkdirSync(evidencePath, { recursive: true });
-  writeFileSync(join(evidencePath, 'requirements.json'), `${JSON.stringify(requirements, null, 2)}\n`);
+  writeFileSync(join(evidencePath, 'requirements.json'), `${JSON.stringify(brief, null, 2)}\n`);
   writeFileSync(specPath, spec);
   writeFileSync(helperPath, originalHelper);
   await probe({ cwd: fx.dir, profile: JSON.parse(readFileSync(join(fx.dir, '.scenario-test', 'profile.json'), 'utf8')), environment: 'local', env: fx.env });
@@ -172,6 +174,35 @@ test('changed test code needs a person', async () => {
   assert.equal(accepted.status, 0, accepted.stderr);
   assert.equal(output(accepted).result, 'green-on-changed-test-code');
   assert.equal(JSON.parse(readFileSync(join(evidencePath, 'evidence.json'), 'utf8')).green.acceptedBy, 'person');
+});
+
+test('a gap on a disputed requirement turned into a test after the red run stops verification before Playwright, even with --accept', async () => {
+  await prepareRed(withDisputedR3);
+  writeFileSync(specPath, spec.replace("test.fixme('R3 discount line', { annotation: [{ type: 'requirement', description: 'R3' }, { type: 'gap', description: 'not covered' }] }, async () => {});", `test('R3 discount line', { annotation: [{ type: 'requirement', description: 'R3' }] }, async () => {
+  await test.step('expected: no discount line', async () => {
+    expect(1).toBe(1);
+  });
+});`));
+  const greenLogs = () => readdirSync(evidencePath).filter((name) => /^green-.+\.log$/.test(name));
+  const result = cli(verifyScript, ['--spec', 'tests/demo-2-clean.spec.ts', '--accept'], { FIXTURE_FIXED: '1' });
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(output(result).result, 'inconclusive');
+  assert.match(output(result).problem, /disputed requirements have a test: R3;/);
+  assert.deepEqual(greenLogs(), []);
+  assert.equal(JSON.parse(readFileSync(join(evidencePath, 'evidence.json'), 'utf8')).green, null);
+});
+
+test('a brief that became fully disputed after the red run names its requirements even with the spec gone', async () => {
+  await prepareRed();
+  writeFileSync(join(evidencePath, 'requirements.json'), `${JSON.stringify({ ...requirements, requirements: requirements.requirements.map((item) => ({ ...item, dispute: { question: 'Which total?', sources: ['Description'] } })) }, null, 2)}\n`);
+  rmSync(specPath);
+  try {
+    const result = cli(verifyScript, ['--spec', 'DEMO-2'], { FIXTURE_FIXED: '1' });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(output(result).problem, /^Every requirement is disputed \(R1, R2, R3\)/);
+  } finally {
+    writeFileSync(specPath, spec);
+  }
 });
 
 test('an edit inside an expected step is called out', async () => {

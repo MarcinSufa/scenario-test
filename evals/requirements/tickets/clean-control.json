@@ -1,0 +1,63 @@
+{
+  "name": "clean-control",
+  "ticket": [
+    {
+      "label": "Summary",
+      "text": "Add products to the wishlist from the product page"
+    },
+    {
+      "label": "Description",
+      "text": "A signed in shopper can add a product to the wishlist from the product page of the demo shop.\nWhen they click the heart button next to the price, the heart turns filled and the wishlist counter in the header goes up by one.\nThe product then appears on the wishlist page with its name, price and an Add to cart button.\nThe wishlist is kept per account, so it is the same on every device the shopper signs in on."
+    },
+    {
+      "label": "Acceptance criteria",
+      "text": "1. Clicking the empty heart on a product page adds the product to the wishlist and the counter goes up by one.\n2. Removing the product on the wishlist page lowers the counter by one.\n3. A product already on the wishlist shows a filled heart on its product page."
+    },
+    {
+      "label": "Comment 1 (2026-01-05)",
+      "text": "For guests the heart button opens the sign in dialog instead, nothing is added until they sign in. That is the current behaviour and stays."
+    },
+    {
+      "label": "Comment 2 (2026-01-06)",
+      "text": "Note that the cart counter in the header must not change when something is added to the wishlist. Only the wishlist counter moves."
+    },
+    {
+      "label": "Comment 3 (2026-01-06)",
+      "text": "Unrelated, but the footer link to the returns page is broken on small screens. I will open a separate ticket for it."
+    },
+    {
+      "label": "Comment 4 (2026-01-07)",
+      "text": "Design: the empty heart is grey, the filled heart is red. Hover shows the tooltip Save for later."
+    },
+    {
+      "label": "Comment 5 (2026-01-08)",
+      "text": "Clicking a filled heart on the product page removes the product from the wishlist again. Out of scope for this ticket, it is covered by the follow up."
+    },
+    {
+      "label": "Comment 6 (2026-01-09)",
+      "text": "QA note: test with a product that has no image too, the heart must still be next to the price."
+    }
+  ],
+  "files": {
+    "tests/wishlist.spec.ts": "import { test, expect } from '@playwright/test';\n\ntest('guest clicking the heart sees the sign in dialog', async ({ page }) => {\n  await page.goto('/products/7');\n  await page.getByRole('button', { name: 'Save for later' }).click();\n  await expect(page.getByRole('dialog', { name: 'Sign in' })).toBeVisible();\n});\n"
+  },
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "A signed in shopper who clicks the empty heart on a product page sees the heart filled and the wishlist counter up by one."
+    },
+    {
+      "id": "R2",
+      "text": "Removing a product on the wishlist page lowers the wishlist counter by one."
+    },
+    {
+      "id": "R3",
+      "text": "A product already on the wishlist shows a filled heart on its product page."
+    }
+  ],
+  "expected": {
+    "disputed": [],
+    "assumptions": 0
+  },
+  "referenceFindings": []
+}

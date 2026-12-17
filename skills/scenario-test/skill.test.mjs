@@ -5,10 +5,11 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { main as checkSpecMain } from '../../scripts/check-spec.mjs';
+import { validateBrief } from '../../scripts/lib/evidence.mjs';
 
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const skillDir = join(root, 'skills', 'scenario-test');
-const skillFiles = ['SKILL.md', 'spec-shape.md', 'outcomes.md', 'privacy.md', 'profile.md', 'cause.md', 'notes.md'];
+const skillFiles = ['SKILL.md', 'spec-shape.md', 'outcomes.md', 'privacy.md', 'profile.md', 'cause.md', 'notes.md', 'requirements.md'];
 
 function readSkillFiles() {
   return skillFiles.map((name) => [name, readFileSync(join(skillDir, name), 'utf8')]);
@@ -28,6 +29,23 @@ test('the SKILL.md body stays within 13500 bytes', () => {
   const parsed = skill.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
   assert.ok(parsed, 'SKILL.md must start with a closed frontmatter block');
   assert.ok(Buffer.byteLength(parsed[2], 'utf8') <= 13500, 'SKILL.md body exceeds 13500 bytes');
+});
+
+test('the requirements reference includes a valid brief example and the challenger is read-only', () => {
+  const requirements = readFileSync(join(skillDir, 'requirements.md'), 'utf8');
+  const example = [...requirements.matchAll(/```json\s*\n([\s\S]*?)\n```/g)].map((match) => JSON.parse(match[1]))
+    .find((value) => Array.isArray(value?.requirements) && value.requirements.some((requirement) => requirement.dispute));
+  assert.ok(example, 'requirements.md must contain a brief example with a dispute');
+  assert.deepEqual(validateBrief(example), []);
+  const agentPath = join(root, 'agents', 'requirements-challenger.md');
+  assert.equal(existsSync(agentPath), true, 'the challenger agent must be at the plugin root');
+  const agent = readFileSync(agentPath, 'utf8').replace(/\r\n/g, '\n');
+  const frontmatter = agent.match(/^---\n([\s\S]*?)\n---\n/);
+  assert.ok(frontmatter, 'the challenger agent needs frontmatter');
+  const fields = Object.fromEntries(frontmatter[1].split('\n').map((line) => line.match(/^([a-z]+):\s*(.*)$/)).filter(Boolean).map(([, key, value]) => [key, value.trim()]));
+  assert.equal(fields.name, 'requirements-challenger');
+  assert.ok(fields.description, 'the challenger agent needs a description');
+  assert.deepEqual(fields.tools.split(/\s*,\s*/).sort(), ['Glob', 'Grep', 'Read']);
 });
 
 test('every script the skill files name exists', () => {

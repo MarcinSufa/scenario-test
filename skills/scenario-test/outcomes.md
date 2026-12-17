@@ -9,7 +9,7 @@ The classifier reports facts per test: status, project, innermost failing step t
 | `environment-suspect` | Outside every `expected:` and `new:` step, a page load or backend wait failed (`page.goto`, `waitForURL`, `waitForResponse`, `net::ERR_`, connection refused), or only Playwright's generic test timeout is reported. A locator or element wait that times out is a `test-bug`, not this. | Stop, report the environment problem, and ask the person whether to continue. Do not repair. |
 | `test-bug` | Failed outside those steps, had no step error, or otherwise could not prove the product behaviour. | Repair the test only, up to two repair runs. |
 | `already-holds` | Passed. | Leave it passing; do not force a red. |
-| `gap` | A skipped gap test. | Report it as not covered and give its reason. |
+| `gap` | A skipped gap test. | Report it as not covered and give its reason. For a `disputed:` gap, give the question and its places from the brief. |
 | `inconclusive` | Preflight or probe failed, run did not start, report is missing or has a run-level error, or a non-gap test lacks a conclusive result. | Report the environment or login problem. Repair nothing. With `kind: "dependency-failed"`, report the setup step named in `failure`; the spec is not at fault. When it is a shared data setup the spec needs, also suggest the repository-side fix: create expensive records only in the specs that use them. |
 
 A requirement with any `environment-suspect` test stays incomplete and cannot make the run `red-first`. Verification reports ordinary failed tests as `failed`; a nonzero Playwright exit alone is inconclusive only when the requested tests passed and the report has no run-level error.

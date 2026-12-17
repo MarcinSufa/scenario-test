@@ -1,0 +1,67 @@
+{
+  "name": "clash-between-requirements",
+  "ticket": [
+    {
+      "label": "Summary",
+      "text": "Shipping fee rules for the new checkout"
+    },
+    {
+      "label": "Acceptance criteria",
+      "text": "1. Free shipping applies to orders of 50.00 or more.\n2. Orders under 60.00 pay the standard shipping fee of 4.99.\n3. The shipping line in the order summary shows the fee or the word Free."
+    }
+  ],
+  "files": {},
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "An order of 50.00 or more shows Free on the shipping line."
+    },
+    {
+      "id": "R2",
+      "text": "An order under 60.00 shows 4.99 on the shipping line."
+    },
+    {
+      "id": "R3",
+      "text": "The order summary has a shipping line."
+    }
+  ],
+  "expected": {
+    "disputed": [
+      "R1",
+      "R2"
+    ],
+    "assumptions": 0
+  },
+  "referenceFindings": [
+    {
+      "requirement": "R1",
+      "kind": "opposite",
+      "question": "A: an order of 55.00 ships free or B: an order of 55.00 pays 4.99?",
+      "evidence": [
+        {
+          "source": "ticket",
+          "quote": "Free shipping applies to orders of 50.00 or more."
+        },
+        {
+          "source": "ticket",
+          "quote": "Orders under 60.00 pay the standard shipping fee of 4.99."
+        }
+      ]
+    },
+    {
+      "requirement": "R2",
+      "kind": "opposite",
+      "question": "A: an order of 55.00 pays 4.99 or B: an order of 55.00 ships free?",
+      "evidence": [
+        {
+          "source": "ticket",
+          "quote": "Orders under 60.00 pay the standard shipping fee of 4.99."
+        },
+        {
+          "source": "ticket",
+          "quote": "Free shipping applies to orders of 50.00 or more."
+        }
+      ]
+    }
+  ]
+}

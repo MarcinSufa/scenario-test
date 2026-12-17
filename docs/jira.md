@@ -77,7 +77,11 @@ The skill runs `--check` first. On `configured` it fetches the ticket; otherwise
 
 ### What the script prints
 
-The summary, the type, the description, any field whose name contains "acceptance criteria", the last five comments with their authors, and the file names of attachments, marked `Attachments (not read)`. Attachments themselves are never downloaded, and the skill says so in its brief.
+The summary, the type, the creation date (`Created: 2026-01-02`), the description, any field whose name contains "acceptance criteria", the comments, and the file names of attachments, marked `Attachments (not read)`. Attachments themselves are never downloaded, and the skill says so in its brief.
+
+Comments come oldest first, up to the last 30, each labelled with its number and date and followed by its author: `Comment 3 (2026-01-05), <author>: <text>`. The heading says how many there are, `Comments (3, oldest first):`, and when some were left out, how many were not read: `Comments (last 30 of 41, oldest first, 11 not read):`. The skill says in its read back what was not read.
+
+`check-disputes.mjs --jira <key or URL>` reads the ticket the same way, masks it the same way, and uses the section labels (`Description`, `Comment 2 (2026-01-07)`) as the places it reports. It prints one JSON line with the places and questions, never the ticket text.
 
 Before printing, the script masks credentials that people pasted into the ticket and the Jira token itself, and ends with a line `masked: <count>`. It masks values written as `password: ...`, `token=...`, `api key: ...` and similar, passwords inside URLs, `Authorization` headers, private key blocks, JSON web tokens, and the token formats of AWS, GitHub, Slack and Atlassian, plus `sk-` keys. Anything else, such as a password typed in a sentence, is not recognised.
 

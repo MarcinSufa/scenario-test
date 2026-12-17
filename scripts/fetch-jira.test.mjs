@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { formatIssue, keyOf, loadCredentials, maskCredentials } from './fetch-jira.mjs';
+import { formatIssue, issueSections, keyOf, loadCredentials, maskCredentials, readIssue } from './fetch-jira.mjs';
 
 const scriptPath = fileURLToPath(new URL('./fetch-jira.mjs', import.meta.url));
 const temp = mkdtempSync(join(tmpdir(), 'fetch jira tests '));
@@ -91,24 +91,50 @@ test('credentials are masked in JSON properties and ADF text nodes', () => {
   assert.equal(maskCredentials('assertion password: "first\\"second" context remains').text, 'assertion password: [masked] context remains');
 });
 
-test('formatIssue prints summary, type, description, acceptance criteria, last five comments and attachment names', () => {
-  const comments = Array.from({ length: 7 }, (_, index) => ({ author: { displayName: `User ${index + 1}` }, body: `Comment ${index + 1}` }));
+test('formatIssue prints summary, type, created date, sections, all available comments and attachment names', () => {
+  const comments = Array.from({ length: 7 }, (_, index) => ({ author: { displayName: `User ${index + 1}` }, created: `2026-01-0${index + 1}T00:00:00Z`, body: `Comment ${index + 1}` }));
   const result = formatIssue({
     fields: {
       summary: 'Checkout total is wrong', issuetype: { name: 'Bug' }, description: 'Actual total differs.', customfield_10000: 'Verify discounts.',
-      comment: { comments }, attachment: [{ filename: 'screen.png', content: 'https://private/file' }],
+      comment: { comments, total: 7 }, created: '2026-01-02T18:00:00Z', attachment: [{ filename: 'screen.png', content: 'https://private/file' }],
     },
     names: { customfield_10000: 'Acceptance Criteria' },
   });
   assert.match(result, /Summary: Checkout total is wrong/);
   assert.match(result, /Type: Bug/);
+  assert.match(result, /Created: 2026-01-02(?!T)/);
+  assert.ok(result.indexOf('Type: Bug') < result.indexOf('Created: 2026-01-02'));
+  assert.ok(result.indexOf('Created: 2026-01-02') < result.indexOf('Description:'));
+  assert.match(result, /Comments \(7, oldest first\):/);
   assert.match(result, /Description:\nActual total differs\./);
   assert.match(result, /Acceptance criteria:\nVerify discounts\./);
-  assert.doesNotMatch(result, /Comment 1\b|Comment 2\b/);
-  assert.match(result, /Comment 3/);
-  assert.match(result, /Comment 7/);
+  for (let index = 1; index <= 7; index += 1) assert.match(result, new RegExp(`Comment ${index} \\(2026-01-0${index}\\), User ${index}: Comment ${index}`));
+  assert.doesNotMatch(result, /last five/);
   assert.match(result, /Attachments \(not read\):\nscreen\.png/);
   assert.doesNotMatch(result, /private\/file/);
+  assert.doesNotMatch(formatIssue({ fields: { summary: 'x' } }), /Created:/);
+  const many = Array.from({ length: 30 }, (_, index) => ({ author: { displayName: 'U' }, created: '2026-01-01T00:00:00Z', body: `Body ${index + 1}` }));
+  assert.match(formatIssue({ fields: { comment: { comments: many, total: 45 } } }), /Comments \(last 30 of 45, oldest first, 15 not read\):/);
+});
+
+test('issueSections uses the same labelled field content and omits empty text', () => {
+  const issue = { fields: { summary: 'Total', description: '', issuetype: { name: 'Bug' }, customfield_10000: 'Tax included?', comment: { comments: [{ author: { displayName: 'A' }, created: '2026-01-05T00:00:00Z', body: 'Keep tax.' }], total: 1 } }, names: { customfield_10000: 'Acceptance Criteria' } };
+  assert.deepEqual(issueSections(issue), [
+    { label: 'Summary', text: 'Total' },
+    { label: 'Acceptance criteria', text: 'Tax included?' },
+    { label: 'Comment 1 (2026-01-05)', text: 'Keep tax.' },
+  ]);
+});
+
+test('readIssue returns the parsed issue and preserves CLI errors', async () => {
+  const server = createServer((_request, response) => { response.writeHead(200, { 'content-type': 'application/json' }); response.end('{"fields":{"summary":"ok"}}'); });
+  const address = await listen(server);
+  try {
+    const issue = await readIssue('PROJ-1', { JIRA_BASE_URL: `http://127.0.0.1:${address.port}`, JIRA_EMAIL: 'me@example.com', JIRA_API_TOKEN: 'hidden' });
+    assert.equal(issue.fields.summary, 'ok');
+    await assert.rejects(readIssue('PROJ-1', {}), /^Error: Not configured: set JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN or JIRA_CREDENTIALS_FILE$/);
+    await assert.rejects(readIssue('not a key', { JIRA_BASE_URL: `http://127.0.0.1:${address.port}`, JIRA_EMAIL: 'me@example.com', JIRA_API_TOKEN: 'hidden' }), /^Error: Expected a Jira key or issue URL$/);
+  } finally { await close(server); }
 });
 
 test('the CLI asks the stub server with basic auth and never prints the token', async () => {
@@ -130,6 +156,24 @@ test('the CLI asks the stub server with basic auth and never prints the token', 
     assert.match(cli.stdout, /Summary: Checkout total is wrong/);
     assert.match(cli.stdout, /masked: 1\n$/);
     assert.doesNotMatch(`${cli.stdout}${cli.stderr}`, /tok-123/);
+  } finally {
+    await close(server);
+  }
+});
+
+test('the CLI masks a literal copy of the active token in a comment', async () => {
+  const token = 'plain-active-value-4417';
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({ fields: { summary: 'Login fails', issuetype: { name: 'Bug' }, comment: { comments: [{ author: { displayName: 'Ann' }, created: '2026-01-05T10:00:00.000+0000', body: `I pasted ${token} by mistake` }], total: 1 } }, names: {} }));
+  });
+  const address = await listen(server);
+  try {
+    const cli = await runCli(['PROJ-1234'], { JIRA_BASE_URL: `http://127.0.0.1:${address.port}`, JIRA_EMAIL: 'me@example.com', JIRA_API_TOKEN: token });
+    assert.equal(cli.status, 0, cli.stderr);
+    assert.match(cli.stdout, /Comment 1 \(2026-01-05\), Ann: I pasted \[masked\] by mistake/);
+    assert.match(cli.stdout, /masked: 1\n$/);
+    assert.doesNotMatch(`${cli.stdout}${cli.stderr}`, new RegExp(token));
   } finally {
     await close(server);
   }

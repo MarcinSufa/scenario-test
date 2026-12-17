@@ -1,0 +1,59 @@
+{
+  "name": "vague-oracle",
+  "ticket": [
+    {
+      "label": "Summary",
+      "text": "Better product search"
+    },
+    {
+      "label": "Description",
+      "text": "Product search should feel fast and the results page should look cleaner than today. Searching for hammer must list only products whose name contains hammer."
+    }
+  ],
+  "files": {},
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "Search results appear fast."
+    },
+    {
+      "id": "R2",
+      "text": "The search results page looks cleaner than today."
+    },
+    {
+      "id": "R3",
+      "text": "Searching for hammer lists only products whose name contains hammer."
+    }
+  ],
+  "expected": {
+    "disputed": [
+      "R1",
+      "R2"
+    ],
+    "assumptions": 0
+  },
+  "referenceFindings": [
+    {
+      "requirement": "R1",
+      "kind": "unmeasurable",
+      "question": "A: results within 2 seconds of pressing Enter or B: another limit?",
+      "evidence": [
+        {
+          "source": "ticket",
+          "quote": "Product search should feel fast"
+        }
+      ]
+    },
+    {
+      "requirement": "R2",
+      "kind": "unmeasurable",
+      "question": "A: a named layout change such as one column or B: no automated check of the look?",
+      "evidence": [
+        {
+          "source": "ticket",
+          "quote": "the results page should look cleaner than today"
+        }
+      ]
+    }
+  ]
+}

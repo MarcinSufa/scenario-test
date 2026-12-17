@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { disputeProblem } from './check-spec.mjs';
 import { causesMissing } from './lib/cause.mjs';
 import { classifyReport, confirmationStep, splitUncommitted, stoppedBySetup, summarise } from './lib/classify.mjs';
 import { assertEvidenceSpec, readEvidence, readRequirements, writeEvidence, expectedStepChanges } from './lib/evidence.mjs';
@@ -81,6 +82,8 @@ async function runUnlocked({ cwd = process.cwd(), spec, environment, replaceRed 
     return inconclusive(error.message);
   }
   if (brief.specFile && brief.specFile !== spec) return inconclusive(`Requirements belong to ${brief.specFile}, not ${spec}`);
+  const disputed = disputeProblem(resolve(cwd, spec), brief.requirements);
+  if (disputed) return inconclusive(disputed);
   const previous = readEvidence(dir);
   const probe = readLastProbe(cwd, selectedName, env);
   if (!probe) return inconclusive(`No recorded probe for environment ${selectedName}`);

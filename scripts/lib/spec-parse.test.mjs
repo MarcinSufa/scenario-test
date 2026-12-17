@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { expectedSteps, maskCode, stepsOf, testCalls } from './spec-parse.mjs';
+import { expectedSteps, maskCode, simulatedAnnotations, stepsOf, testCalls } from './spec-parse.mjs';
 
 const VALID = readFileSync(fileURLToPath(new URL('../__fixtures__/project/tests/demo-1-cart-total.spec.ts', import.meta.url)), 'utf8');
 
@@ -131,4 +131,23 @@ test('annotation fields are not mixed between objects or read from inside a stri
   assert.equal(read("[{ type: 'requirement' }, { type: 'gap', description: 'later' }]").requirement, null);
   assert.equal(read("{ type: 'issue', description: \"type: 'requirement', description: 'R9'\" }").requirement, null);
   assert.equal(read("{ description: 'can\\'t read {mail}', type: 'gap' }").gapReason, "can't read {mail}");
+});
+
+test('annotation fields are read with quoted keys and plain template values', () => {
+  const read = (annotation) => testCalls(`test('x', { annotation: ${annotation} }, async () => {});`)[0];
+  assert.equal(read("{ 'type': 'requirement', 'description': 'R2' }").requirement, 'R2');
+  assert.equal(read('{ "description": "R2", "type": "requirement" }').requirement, 'R2');
+  assert.equal(read('{ type: `requirement`, description: `R2` }').requirement, 'R2');
+  assert.equal(read("{ type: 'requirement', description: `R${n}` }").requirement, null);
+  assert.equal(read("{ type: 'issue', description: \"'type': 'requirement', 'description': 'R9'\" }").requirement, null);
+});
+
+test('simulated annotations are found with quoted keys and keep their description check', () => {
+  const found = (annotation) => simulatedAnnotations(`test('x', { annotation: ${annotation} }, async () => {});`).map(({ described }) => described);
+  assert.deepEqual(found("{ 'type': 'simulated', 'description': 'patched' }"), [true]);
+  assert.deepEqual(found("{ type: `simulated`, description: 'patched' }"), [true]);
+  assert.deepEqual(found("{ type: 'simulated' }"), [false]);
+  assert.deepEqual(found("{ type: 'simulated', description: ' ' }"), [false]);
+  assert.deepEqual(found("{ type: 'simulated', description: note }"), [true]);
+  assert.deepEqual(found("{ type: 'issue', description: \"type: 'simulated'\" }"), []);
 });

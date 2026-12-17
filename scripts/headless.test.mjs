@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -63,6 +63,7 @@ test('claude runs headless with the plugin, says nobody answers, and cannot comm
   assert.equal(args.at(-1), '/scenario-test:scenario-test PROJ-1');
   assert.match(args[args.indexOf('--append-system-prompt') + 1], /non-interactive/);
   const denied = args.slice(args.indexOf('--disallowedTools') + 1, args.indexOf('--output-format'));
+  assert.ok(args.slice(args.indexOf('--allowedTools') + 1, args.indexOf('--disallowedTools')).includes('Agent'));
   for (const command of ['commit', 'push', 'checkout', 'switch', 'reset', 'stash']) {
     assert.ok(denied.includes(`Bash(git ${command}:*)`), `git ${command} is not denied`);
   }
@@ -286,7 +287,7 @@ test('--summary-file adds the session, the changed specs and the evidence of the
   const fx = await fixtureWithOneRed();
   try {
     rmSync(join(fx.dir, 'tests', 'demo-2-clean.spec.ts'));
-    const outcome = await headlessSession(fx, [saveBrief({ requirements: [{ id: 'R1', text: 'total', actual: '10' }] }), ...redCalls], { argv: summaryArgv });
+    const outcome = await headlessSession(fx, [saveBrief({ requirements: [{ id: 'R1', text: 'total', actual: '10' }], assumptions: ['One saved cart'] }), ...redCalls], { argv: summaryArgv });
     const summary = readSummary(fx);
     const { logFile, evidenceDir, dashboardDir, prBlock, ...rest } = summary;
     assert.deepEqual(rest, {
@@ -294,6 +295,7 @@ test('--summary-file adds the session, the changed specs and the evidence of the
       changedSpecs: [demo3], specFile: demo3, reference: 'DEMO-3', verdict: 'red-first',
       counts: { provedRed: 1, alreadyHolds: 0, gaps: 0, unconfirmed: 0, testBugs: 0 },
       testDataOnly: true, testCodeMatchesRed: true, openConfirmations: [], failure: null, next: outcome.result.next,
+      assumptions: ['One saved cart'], questions: [],
     });
     assert.ok(existsSync(logFile));
     assert.equal(JSON.parse(readFileSync(join(evidenceDir, 'evidence.json'), 'utf8')).reference, 'DEMO-3');
@@ -302,6 +304,16 @@ test('--summary-file adds the session, the changed specs and the evidence of the
   } finally {
     fx.cleanup();
   }
+});
+
+test('the summary includes questions and sources for disputed requirements in the saved brief', async () => {
+  const fx = await fixtureWithOneRed();
+  try {
+    appendFileSync(join(fx.dir, demo3), `test.fixme('R2 badge', { annotation: [{ type: 'requirement', description: 'R2' }, { type: 'gap', description: 'disputed: Show 10 or 12?' }] }, async () => {});\n`);
+    await headlessSession(fx, [saveBrief({ requirements: [{ id: 'R1', text: 'total', actual: '10' }, { id: 'R2', text: 'badge', dispute: { question: 'Show fixture-user-value 10 or 12?', sources: ['Description', 'tests/cart.spec.ts:8'] } }], questions: ['Include tax?'] }), ...redCalls], { argv: summaryArgv });
+    const summary = readSummary(fx);
+    assert.deepEqual(summary.questions, ['Include tax?', 'R2: Show [masked] 10 or 12? (Description; tests/cart.spec.ts:8)']);
+  } finally { fx.cleanup(); }
 });
 
 test('the summary names an unconfirmed red and says when the spec was edited after its red run', async () => {
@@ -414,6 +426,14 @@ test('a GitHub issue dump becomes a GH reference with its credentials masked', (
   assert.doesNotMatch(prompt, /hunter2secret|ghp_/);
   assert.match(promptFor({ githubIssue: 'Total is wrong\nShows 10', issueNumber: '#45' }), /GitHub issue GH-45: Total is wrong\nShows 10/);
   assert.match(promptFor({ githubIssue: '{"title":"No number","body":null}', issueNumber: '45' }), /GitHub issue GH-45: No number/);
+});
+
+test('GitHub issue comments retain their dates and the full comment list', () => {
+  const comments = Array.from({ length: 7 }, (_, index) => ({ author: { login: `user${index + 1}` }, createdAt: `2026-01-0${index + 1}T00:00:00Z`, body: `Body ${index + 1}` }));
+  const prompt = promptFor({ githubIssue: JSON.stringify({ number: 2, title: 'Total', body: 'Ticket body', comments }) });
+  assert.match(prompt, /Comments \(7, oldest first\):/);
+  assert.match(prompt, /Comment 7 \(2026-01-07\), user7: Body 7/);
+  assert.match(prompt, /Comment 1 \(2026-01-01\), user1: Body 1/);
 });
 
 test('a GitHub issue from the REST API, where comments is a count, keeps its title and text', () => {

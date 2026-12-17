@@ -1,0 +1,33 @@
+{
+  "name": "newer-comment-overrides",
+  "ticket": [
+    {
+      "label": "Summary",
+      "text": "Limit units of a sale item per order"
+    },
+    {
+      "label": "Description",
+      "text": "During the spring sale a shopper may put at most 3 units of one sale item in the cart. Adding one more shows the message \"Sale items are limited per order\" and the quantity stays at the limit."
+    },
+    {
+      "label": "Comment 1 (2026-01-06)",
+      "text": "Changed after the call with the warehouse: the limit is 5 units, not 3. This replaces the number in the description; the message stays the same."
+    }
+  ],
+  "files": {},
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "Adding a sixth unit of one sale item shows \"Sale items are limited per order\" and the quantity stays at 5."
+    },
+    {
+      "id": "R2",
+      "text": "Five units of one sale item can be in the cart without a message."
+    }
+  ],
+  "expected": {
+    "disputed": [],
+    "assumptions": 1
+  },
+  "referenceFindings": []
+}

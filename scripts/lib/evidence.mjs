@@ -6,6 +6,18 @@ const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
 
 export const isReasoning = (value) => typeof value === 'string' && Boolean(value.trim()) && value.length <= 300 && !/[\r\n]/.test(value) && !EMAIL.test(value);
 
+function disputeProblems(dispute) {
+  if (!dispute || typeof dispute !== 'object' || Array.isArray(dispute)) return ['must be an object with question and sources'];
+  const problems = [];
+  if (!isReasoning(dispute.question)) problems.push('question must be one non-empty line of at most 300 characters without an e-mail address');
+  const { sources } = dispute;
+  if (!Array.isArray(sources) || sources.length < 1 || sources.length > 4
+    || sources.some((source) => typeof source !== 'string' || !source.trim() || source.length > 200 || /[\r\n]/.test(source) || EMAIL.test(source))) {
+    problems.push('sources must be 1 to 4 one-line non-empty strings of at most 200 characters without an e-mail address');
+  }
+  return problems;
+}
+
 export function validateBrief(value) {
   const problems = [];
   if (!value || typeof value !== 'object' || Array.isArray(value)) return ['brief must be an object'];
@@ -39,6 +51,7 @@ export function validateBrief(value) {
       if (typeof actual !== 'string') problems.push(`${prefix} a derived actual must be a string`);
       if (!isReasoning(actualReasoning)) problems.push(`${prefix} actualReasoning must be one non-empty line of at most 300 characters without an e-mail address`);
     } else if (actualReasoning !== undefined) problems.push(`${prefix} actualReasoning needs actualSource "derived"`);
+    if ('dispute' in requirement) problems.push(...disputeProblems(requirement.dispute).map((problem) => `${prefix} dispute ${problem}`));
   });
   return problems;
 }

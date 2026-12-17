@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { disputeProblem } from './check-spec.mjs';
 import { classifyReport, splitUncommitted } from './lib/classify.mjs';
 import { assertEvidenceSpec, readEvidence, readRequirements, writeEvidence, expectedStepChanges } from './lib/evidence.mjs';
 import { evidenceDir, environmentOf, homeDir, loadProfile, repoSlug, requiredSecrets, specNameOf, assertSafeRelativePath, withSpecLock } from './lib/context.mjs';
@@ -142,6 +143,8 @@ async function verifyUnlocked({ cwd = process.cwd(), spec, accept = false, fix, 
   }
   const sameTestCode = initialSnapshot.tree === evidence.red.snapshot;
   if (!sameTestCode && !restoreRedTree({ cwd, profile, specFile: safeSpec, red: evidence.red })) return empty('inconclusive', missingRedSnapshot(cwd, specName, safeSpec, evidence.red));
+  const disputed = disputeProblem(resolve(cwd, safeSpec), brief.requirements);
+  if (disputed) return empty('inconclusive', disputed);
   const run = await runPlaywright({ cwd, profile, environment: selectedEnvironment.name, spec: safeSpec, outDir: dir, label: 'green', extraEnv, env, now: nextRunDate(dir, 'green'), skipSetup: evidence.red.skippedSetup ?? [] });
   if (run.problem || !run.started || !run.reportFile) return empty('inconclusive', run.problem || 'Playwright did not start', run.logFile, run.dashboardFile);
   let report;

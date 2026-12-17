@@ -3,6 +3,7 @@ import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { commentSections, formatComments } from './lib/comments.mjs';
 import { JIRA_ENV_NAMES, maskCredentials } from './lib/privacy.mjs';
 export { maskCredentials } from './lib/privacy.mjs';
 
@@ -73,29 +74,38 @@ function plainText(value) {
   return JSON.stringify(value);
 }
 
-export function formatIssue(issue) {
+function issueParts(issue) {
   const fields = issue?.fields && typeof issue.fields === 'object' ? issue.fields : {};
+  const names = issue?.names && typeof issue.names === 'object' ? issue.names : {};
+  const criteria = Object.entries(names).filter(([, displayName]) => /acceptance criteria/i.test(String(displayName))).map(([fieldId]) => plainText(fields[fieldId])).filter(Boolean);
+  const received = Array.isArray(fields.comment?.comments) ? fields.comment.comments : [];
+  const comments = received.map((comment) => ({ author: plainText(comment?.author?.displayName), created: comment?.created, body: plainText(comment?.body) }));
+  const total = Number.isInteger(fields.comment?.total) ? fields.comment.total : undefined;
+  return { fields, criteria, comments, total };
+}
+
+export function issueSections(issue) {
+  const { fields, criteria, comments, total } = issueParts(issue);
+  return [
+    { label: 'Summary', text: plainText(fields.summary) },
+    { label: 'Description', text: plainText(fields.description) },
+    ...criteria.map((text) => ({ label: 'Acceptance criteria', text })),
+    ...(comments.length ? commentSections(comments, total).sections : []).map(({ label, text }) => ({ label, text })),
+  ].filter(({ text }) => text);
+}
+
+export function formatIssue(issue) {
+  const { fields, criteria, comments, total } = issueParts(issue);
+  const created = typeof fields.created === 'string' && fields.created ? [`Created: ${fields.created.slice(0, 10)}`] : [];
   const lines = [
     `Summary: ${plainText(fields.summary)}`,
     `Type: ${plainText(fields.issuetype?.name)}`,
+    ...created,
     `Description:\n${plainText(fields.description)}`,
+    ...criteria.map((value) => `Acceptance criteria:\n${value}`),
   ];
-  const names = issue?.names && typeof issue.names === 'object' ? issue.names : {};
-  for (const [fieldId, displayName] of Object.entries(names)) {
-    if (/acceptance criteria/i.test(String(displayName))) {
-      const value = plainText(fields[fieldId]);
-      if (value) lines.push(`Acceptance criteria:\n${value}`);
-    }
-  }
-  const comments = Array.isArray(fields.comment?.comments) ? fields.comment.comments.slice(-5) : [];
-  if (comments.length) {
-    lines.push('Comments (last five):');
-    for (const comment of comments) {
-      const author = plainText(comment?.author?.displayName);
-      const body = plainText(comment?.body);
-      lines.push(`${author ? `${author}: ` : ''}${body}`);
-    }
-  }
+  const commentText = formatComments(comments, total);
+  if (commentText) lines.push(commentText);
   const attachments = Array.isArray(fields.attachment) ? fields.attachment : [];
   if (attachments.length) lines.push(`Attachments (not read):\n${attachments.map((attachment) => plainText(attachment?.filename)).filter(Boolean).join('\n')}`);
   return lines.join('\n\n');
@@ -128,16 +138,19 @@ async function fetchIssue(credentials, key) {
   if (response.status === 401) throw new Error('Jira refused the credentials');
   if (response.status === 404) throw new Error(`ticket ${key} not found or not visible to this account`);
   if (response.status < 200 || response.status >= 300) throw new Error(`Jira request failed with status ${response.status}`);
-  let issue;
   try {
-    issue = JSON.parse(response.body);
+    return JSON.parse(response.body);
   } catch {
     throw new Error('Jira returned invalid JSON');
   }
-  const result = maskCredentials(formatIssue(issue));
-  const tokenMatches = result.text.split(credentials.token).length - 1;
-  const output = result.text.split(credentials.token).join('[masked]');
-  process.stdout.write(`${output}\nmasked: ${result.masked + tokenMatches}\n`);
+}
+
+export async function readIssue(argument, env = process.env) {
+  const key = keyOf(argument);
+  if (!key) throw new Error('Expected a Jira key or issue URL');
+  const credentials = loadCredentials(env);
+  if (!credentials) throw new Error(`Not configured: set ${CREDENTIAL_NAMES.join(', ')} or JIRA_CREDENTIALS_FILE`);
+  return fetchIssue(credentials, key);
 }
 
 async function main() {
@@ -149,11 +162,12 @@ async function main() {
     return;
   }
   if (args.length !== 1) throw new Error('Usage: node scripts/fetch-jira.mjs <key or URL>');
-  const key = keyOf(args[0]);
-  if (!key) throw new Error('Expected a Jira key or issue URL');
-  const credentials = loadCredentials();
-  if (!credentials) throw new Error(`Not configured: set ${CREDENTIAL_NAMES.join(', ')} or JIRA_CREDENTIALS_FILE`);
-  await fetchIssue(credentials, key);
+  const issue = await readIssue(args[0]);
+  const { token } = loadCredentials();
+  const result = maskCredentials(formatIssue(issue));
+  const tokenMatches = result.text.split(token).length - 1;
+  const output = result.text.split(token).join('[masked]');
+  process.stdout.write(`${output}\nmasked: ${result.masked + tokenMatches}\n`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

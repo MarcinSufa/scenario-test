@@ -137,6 +137,64 @@ test('a probe that saw another address than the profile says stops the run', () 
   assert.match(output(result).problem, /http:\/\/127\.0\.0\.1:9/);
 });
 
+const dispute = { question: 'Show 10 or 12 after removing a line?', sources: ['Description', 'Comment 1 (2026-01-05)'] };
+
+function redLogs() {
+  return readdirSync(evidencePath).filter((name) => /^red-.+\.log$/.test(name));
+}
+
+test('a test on a disputed requirement stops the red run before Playwright and spends no run', async () => {
+  prepare();
+  await probe({ cwd: fx.dir, profile, environment: 'local', env: fx.env });
+  const brief = { ...requirements, requirements: requirements.requirements.map((item) => ['R2', 'R4'].includes(item.id) ? { ...item, dispute } : item) };
+  writeFileSync(join(evidencePath, 'requirements.json'), JSON.stringify(brief));
+  const result = cli();
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(output(result).problem, /R2, R4/);
+  assert.match(output(result).problem, /disputed/);
+  assert.deepEqual(redLogs(), []);
+});
+
+test('a brief where every requirement is disputed stops the red run before Playwright and spends no run', async () => {
+  prepare();
+  await probe({ cwd: fx.dir, profile, environment: 'local', env: fx.env });
+  const brief = { ...requirements, requirements: requirements.requirements.map((item) => ({ ...item, dispute })) };
+  writeFileSync(join(evidencePath, 'requirements.json'), JSON.stringify(brief));
+  const result = cli();
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(output(result).problem, /^Every requirement is disputed \(R1, R2, R3, R4, R5, R6, R7\)/);
+  assert.deepEqual(redLogs(), []);
+});
+
+test('a brief where every requirement is disputed names them even before the spec is written', async () => {
+  prepare();
+  await probe({ cwd: fx.dir, profile, environment: 'local', env: fx.env });
+  rmSync(specPath);
+  const brief = { ...requirements, requirements: requirements.requirements.map((item) => ({ ...item, dispute })) };
+  writeFileSync(join(evidencePath, 'requirements.json'), JSON.stringify(brief));
+  try {
+    const result = cli();
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(output(result).problem, /^Every requirement is disputed \(R1, R2, R3, R4, R5, R6, R7\)/);
+    assert.deepEqual(redLogs(), []);
+  } finally {
+    writeFileSync(specPath, originalSpec);
+  }
+});
+
+test('a missing spec without disputes still reports the missing probe first', () => {
+  prepare();
+  rmSync(join(fx.home, 'evidence', repoSlug(fx.dir), '_probe'), { recursive: true, force: true });
+  rmSync(specPath);
+  try {
+    const result = cli();
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(output(result).problem, /^No recorded probe for environment local$/);
+  } finally {
+    writeFileSync(specPath, originalSpec);
+  }
+});
+
 test('the red run is classified, recorded and summarised', async () => {
   prepare();
   await probe({ cwd: fx.dir, profile, environment: 'local', env: fx.env });

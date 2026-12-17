@@ -10,7 +10,7 @@ $ARGUMENTS
 
 Create a Playwright spec from a Jira issue, Slack post, or typed scenario in a repository that already has Playwright. Work in the current checkout. The plugin creates no commit, branch, worktree, or post.
 
-Read the reference for the branch you are handling: [profile.md](profile.md) for `init` or profile questions, [spec-shape.md](spec-shape.md) before writing a spec, [outcomes.md](outcomes.md) before classifying a red run, [cause.md](cause.md) once a test is proved red, and [privacy.md](privacy.md) for every run.
+Read the reference for the branch you are handling: [profile.md](profile.md) for `init` or profile questions, [requirements.md](requirements.md) once the source is read, [spec-shape.md](spec-shape.md) before writing a spec, [outcomes.md](outcomes.md) before classifying a red run, [cause.md](cause.md) once a test is proved red, and [privacy.md](privacy.md) for every run.
 
 ## Route the request
 
@@ -37,9 +37,7 @@ The probe leaves out every setup project in the profile's `optionalSetup`; login
 
 For Jira, first run `node "${CLAUDE_PLUGIN_ROOT}/scripts/fetch-jira.mjs" --check`. If it says `configured`, fetch with `node "${CLAUDE_PLUGIN_ROOT}/scripts/fetch-jira.mjs" <key-or-URL>`. Otherwise use the session's Atlassian tools when available, then ask the person to paste the ticket. A person may name another route. For Slack, use a session tool that reads the message and its thread; otherwise ask for a paste, and in a non-interactive run end as inconclusive asking for the pasted post. State when a thread or attachment was not read.
 
-Write a brief in your own words: reference, kind (`bug`, `feature`, or `scenario`), numbered requirements, and open questions. Each requirement is one independently checkable expected result with the steps that lead to it; include the ticket's actual result when stated. If the ticket plus the test's own input fix it instead, add `"actualSource":"derived"` and a one-line `actualReasoning`; a person must confirm the red. Example: the test types 15, then sets the header to 25; the ticket says the old value stays, so `actual` is 15. Split a partly automatable result into separate requirements.
-
-Read the brief back with assumptions and unread attachments. Ask one question when two readings would produce different tests. For a typed scenario with no expected result, propose an expected result and label it as a proposal; only a person's confirmation may turn it into an assertion. In a non-interactive run, use the most literal reading as an assumption and make a requirement with no expected result a gap with reason `no expected result stated`. Resolve phrases such as "this product" using the repository's test data rules and name the selected record in the read back. Get confirmation before generating. Count corrections for feedback.
+Then follow [requirements.md](requirements.md) in order: list the claims with place and date, write the requirements, have the agent `scenario-test:requirements-challenger` look for the opposite of each, check its findings with `scripts/check-disputes.mjs`, read the brief back. The brief holds the reference, kind (`bug`, `feature`, or `scenario`), numbered requirements, assumptions and open questions.
 
 Write the confirmed brief to evidence:
 
@@ -49,7 +47,9 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/evidence.mjs" requirements --spec <spec-path
 JSON
 ```
 
-Each requirement has `id`, one-line `text`, and optional literal product-value `actual`. Add `assumptions` and `questions` when there are any: arrays of one-sentence strings of at most 300 characters, without e-mail addresses. For a typed scenario set kind to `scenario`; omit `actual` when none is stated. The command prints the path to `requirements.json`; pass that path to `check-spec.mjs`. If requirements already have a red run, the command refuses to overwrite them. Use `requirements --replace --spec <spec-path>` only when starting the evidence over; this clears the prior red run, confirmations, and green run.
+Each requirement has `id`, one-line `text`, optional literal product-value `actual`, and `dispute` when its question is open. Add `assumptions` and `questions` when there are any: arrays of one-sentence strings of at most 300 characters, without e-mail addresses. For a typed scenario set kind to `scenario`; omit `actual` when it is neither stated nor derived. The command prints the path to `requirements.json`; pass that path to `check-spec.mjs`. If requirements already have a red run, the command refuses to overwrite them. Use `requirements --replace --spec <spec-path>` only when starting the evidence over; this clears the prior red run, confirmations, and green run.
+
+A disputed requirement becomes a gap in the spec and the others proceed. When every requirement is disputed, stop after saving the brief: no spec, no red run, no feedback; report the open questions.
 
 When the profile has `optionalSetup`, decide per spec which of its projects the spec needs and list them as `"needsSetup":["<name>"]` in the same JSON. A spec that reads a setup's data (see its `provides` and `dataFile`) needs it; a spec that creates its own records does not. The red run leaves out the rest, prints them in `skippedSetup`, and verification leaves out the same ones. If the written spec turns out to need another one, write the requirements again before the red run.
 
@@ -106,7 +106,7 @@ Report the result and name any gaps. When `causeCheck` is present, say for each 
 - On `dependency-failed`, report `failure` and stop. Retry once only when the failed project is listed in the profile's `optionalSetup` and the scenario does not need it, this time without it.
 - Never edit setup files, shared fixtures, or the Playwright config to get past a failure.
 - Never write debug specs to read what the scripts withhold.
-- When the run is blocked but the scenario is clear, still read the source and save the brief with its `assumptions` and open `questions`, so the next run does not start from zero. Put a reading you settled on in `assumptions`; an entry in `questions` makes the run wait for a person.
+- When the run is blocked but the scenario is clear, still read the source and save the brief with its `assumptions`, open `questions` and disputes, so the next run does not start from zero. Put a reading you settled on in `assumptions`; an entry in `questions` or a `dispute` makes the run wait for a person.
 
 ## Feedback
 
